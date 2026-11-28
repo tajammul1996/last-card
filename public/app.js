@@ -110,12 +110,13 @@ function toast(msg, kind, html) {
   if (html) el.innerHTML = html; else el.textContent = msg;
   const box = $('#toasts'); box.appendChild(el);
   while (box.children.length > (view === 'game' ? 2 : 3)) box.firstChild.remove();
-  setTimeout(() => el.remove(), kind === 'admalert' || kind === 'fbreply' ? 9000 : kind === 'win' ? 4200 : kind === 'chat' ? 4000 : 2800);
+  setTimeout(() => el.remove(), kind === 'admalert' || kind === 'fbreply' ? 9000 : kind === 'win' ? 4200 : kind === 'chatmsg' ? 4000 : 2800);
 }
 function cardHTML(c, o) {
   o = o || {};
   const col = cc(c), v = cv(c), wild = col === 'w', lab = label(c), tag = o.tag || 'div', ul = v === '6' || v === '9' ? ' ul' : '';
-  return `<${tag} class="card flat ${o.cls || ''}${col === 'y' ? ' inky' : ''}${wild ? ' wild' : ''}" style="--w:${typeof o.w === 'string' ? o.w : (o.w || 64) + 'px'};--c:${CVAR[col]}" ${o.attrs || ''} aria-label="${esc(o.aria || cardName(c))}"><span class="face"><span class="mid${lab.length > 1 ? ' two' : ''}${ul}">${esc(lab)}</span><span class="corner tl${ul}">${esc(lab)}</span></span></${tag}>`;
+  const mid = wild ? (v === 'F' ? '+4' : '') : lab;
+  return `<${tag} class="card ${o.cls || ''}${col === 'y' ? ' inky' : ''}" style="--w:${typeof o.w === 'string' ? o.w : (o.w || 64) + 'px'};--c:${CVAR[col]}" ${o.attrs || ''} aria-label="${esc(o.aria || cardName(c))}"><span class="face"><span class="ring ${wild ? 'ring-wild' : ''}"></span><span class="mid${wild ? ' mid-wild' : ''}${ul}">${esc(mid)}</span>${wild && v !== 'F' ? '<span class="corner tl"><i class="wdot"></i></span><span class="corner br"><i class="wdot"></i></span>' : `<span class="corner tl${ul}">${esc(lab)}</span><span class="corner br${ul}">${esc(lab)}</span>`}</span></${tag}>`;
 }
 function backHTML(w, cls) { return `<div class="card back ${cls || ''}" style="--w:${typeof w === 'string' ? w : w + 'px'}"><span class="face"><span class="ring"></span><span class="wordmark">Last<br>Card</span></span></div>`; }
 
@@ -590,7 +591,7 @@ socket.on('chat', (m) => {
   if (G && m.by !== G.me) {
     Snd.play('chat');
     const visible = isWide() || $('#chat').classList.contains('open');
-    if (!visible) { unread++; updateBadge(); toast('', 'chat', `<b>${esc(nameOf(m.by))}:</b> ${esc(m.text)}`); }
+    if (!visible) { unread++; updateBadge(); toast('', 'chatmsg', `<b>${esc(nameOf(m.by))}:</b> ${esc(m.text)}`); }
   }
 });
 $('#reloadBtn').onclick = () => location.reload();
@@ -1624,22 +1625,26 @@ function seatsHTML() {
   const others = []; for (let i = 1; i <= n; i++) { const u = G.order[mod(from + i * step, n)]; if (u !== G.me && !others.includes(u)) others.push(u); }
   const nextU = playing ? G.order[mod(G.turn + step, n)] : null;
   const revTag = playing && n > 2 && revMark && revMark.round === G.round && revMark.turnAt === G.turnAt;
-  const tags = others.map((u) => {
-    const isCur = playing && u === curU, c = count(u), off = !isOnline(u);
+  // you sit at the end of the row: everyone else in the order they play after you, then you
+  const row = mi >= 0 ? others.concat(G.me) : others;
+  const tags = row.map((u) => {
+    const isCur = playing && u === curU, c = count(u), off = !isOnline(u), me = u === G.me;
     let sub = c === 1 ? 'Last card!' : c + ' cards', cls = c === 1 ? 'warn' : '';
-    if (isCur) {
+    if (me) { sub = isCur ? 'Your turn' : c === 1 ? 'Last card!' : c + ' cards'; cls = isCur ? 'now' : c === 1 ? 'warn' : ''; }
+    else if (isCur) {
       if (G.practice) sub = 'Thinking…';
       else if (off && G.skipAt) sub = 'Skips in <span id="skipClock">0:' + String(skipLeft()).padStart(2, '0') + '</span>';
       else sub = 'Playing · <span id="turnClock">' + clockText(turnLeft()) + '</span>';
       cls = off ? 'warn' : 'now';
     } else if (off) { sub = 'Offline'; cls = 'warn'; }
     else if (playing && u === nextU && n > 2) sub = 'next';
-    const aria = `${esc(nameOf(u))}, ${c} card${c === 1 ? '' : 's'}${isCur ? ', playing now' : ''}${off ? ', offline' : ''}`;
-    return `<li class="t2-tag ${isCur ? 'cur' : ''} ${off ? 'off' : ''}" data-u="${esc(u)}" aria-label="${aria}"${isCur ? ' aria-current="true"' : ''}><span class="qavw">${av(u, '', false)}<span class="qct ${c === 1 ? 'one' : ''}" aria-hidden="true">${c}</span></span><span class="t2-who"><b>${esc(nameOf(u))}</b><span class="t2-sub ${cls}" aria-hidden="true">${sub}</span></span></li>`;
+    const aria = `${me ? 'You' : esc(nameOf(u))}, ${c} card${c === 1 ? '' : 's'}${isCur ? ', playing now' : ''}${off && !me ? ', offline' : ''}`;
+    return `<li class="t2-tag ${isCur ? 'cur' : ''} ${off && !me ? 'off' : ''} ${me ? 'me' : ''}" data-u="${esc(u)}" aria-label="${aria}"${isCur ? ' aria-current="true"' : ''}><span class="qavw">${av(u, '', false)}<span class="qct ${c === 1 ? 'one' : ''}" aria-hidden="true">${c}</span></span><span class="t2-who"><b>${me ? 'You' : esc(nameOf(u))}</b><span class="t2-sub ${cls}" aria-hidden="true">${sub}</span></span></li>`;
   }).join('');
-  return `<section class="t2-seats ${others.length > 6 ? 'many' : ''}" aria-label="Turn order">
+  const cols = row.length === 4 ? 'c4' : row.length === 2 ? 'c2' : '';
+  return `<section class="t2-seats ${row.length > 6 ? 'many' : ''}" aria-label="Turn order">
     <div class="t2-lbl"><span>${others.length === 1 ? '1 vs 1' : 'Up next'} <svg width="14" height="10" viewBox="0 0 16 10" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M1 5h13M10 1l4 4-4 4"/></svg></span>${revTag ? '<span class="t2-rev">⇄ Order reversed</span>' : ''}</div>
-    <ol class="t2-grid ${flipRing ? 'flip' : ''}">${tags}</ol>
+    <ol class="t2-grid ${cols} ${flipRing ? 'flip' : ''}">${tags}</ol>
   </section>`;
 }
 function turnBoxText(myTurn, seated) {
@@ -1689,8 +1694,8 @@ function renderPhoneTable({ prevScroll, seated, hand, myTurn, R }) {
       ${tb.hint ? `<p class="t2-hint">${esc(tb.hint)}</p>` : ''}
       ${myTurn && !G.practice ? `<div class="turnbar" aria-hidden="true"><i id="turnBar" style="width:${Math.round(100 * turnLeft() / IDLE_SKIP_S)}%"></i></div>` : ''}
     </div>` : ''}
-    ${seated ? `<div class="handwrap q2 ${myTurn ? 'myturn' : ''}" id="handwrap"><button class="scrollbtn l" id="scrL" aria-label="Scroll hand left" hidden>‹</button><div class="hand" id="hand"></div><button class="scrollbtn r" id="scrR" aria-label="Scroll hand right" hidden>›</button></div>
-      <div class="t2-acts" id="actions"></div>`
+    ${seated ? `<div class="t2-acts" id="actions"></div>
+      <div class="handwrap q2 ${myTurn ? 'myturn' : ''}" id="handwrap"><button class="scrollbtn l" id="scrL" aria-label="Scroll hand left" hidden>‹</button><div class="hand" id="hand"></div><button class="scrollbtn r" id="scrR" aria-label="Scroll hand right" hidden>›</button></div>`
       : watchPanelHTML()}
     ${G.status === 'over' && !G.admin ? overHTML() : ''}`;
   lastTopV = G.v; flipRing = false; qAdvance = false;
@@ -2216,8 +2221,21 @@ function ago(ms) {
 function showAdmin() {
   if (!me || !me.admin) { showHome(); return; }
   show('admin'); setHash('admin');
-  if (admData) renderAdmin();
+  if (admData) renderAdmin(); else admSkeleton();
   admPoll();
+}
+// before the first numbers arrive: grey blocks in the shape of each section, so nothing jumps
+function admSkeleton() {
+  const sk = (w, h, r) => `<span class="sk" style="width:${w};height:${h}px;border-radius:${r || 8}px"></span>`;
+  $('#admCards').innerHTML = Array.from({ length: 6 }, () => `<div class="adm-card" aria-hidden="true">${sk('40px', 28)}${sk('90px', 13)}${sk('70px', 11)}</div>`).join('');
+  $('#admCards').setAttribute('aria-busy', 'true');
+  $('#admTN').textContent = '';
+  $('#admTables').innerHTML = Array.from({ length: 2 }, () => `<article class="adm-t sk-art" aria-hidden="true"><div class="tc">${sk('64px', 22)}${sk('80px', 18, 999)}</div><div class="tm">${sk('70%', 14)}${sk('50%', 12)}</div>${sk('84px', 44, 14)}</article>`).join('');
+  $('#admUsage').innerHTML = `<div aria-hidden="true" style="display:flex;flex-direction:column;gap:10px">${Array.from({ length: 5 }, () => sk('100%', 16)).join('')}</div>`;
+  $('#admTop').innerHTML = SK.rows(5, 44);
+  $('#admServer').innerHTML = `<div aria-hidden="true" style="display:flex;flex-direction:column;gap:8px">${sk('80%', 13)}${sk('60%', 13)}</div>`;
+  $('#admChat').innerHTML = SK.rows(4, 52);
+  $('#admLive span').textContent = 'Loading…'; $('#admLive').classList.add('stale');
 }
 async function admPoll() {
   clearTimeout(admTimer);
@@ -2226,7 +2244,7 @@ async function admPoll() {
   if (view !== 'admin') return;
   $('#admLive').classList.toggle('stale', !r.ok);
   $('#admLive span').textContent = r.ok ? 'Live · updates every 5 seconds' : 'Reconnecting…';
-  if (r.ok) { admData = r; renderAdmin(); }
+  if (r.ok) { admData = r; $('#admCards').removeAttribute('aria-busy'); renderAdmin(); }
   else if (r.error === 'Not allowed.') { me.admin = false; showHome(); return; }
   admTimer = setTimeout(admPoll, 5000);
 }
@@ -2328,8 +2346,9 @@ $('#admChat').addEventListener('click', (e) => { const b = e.target.closest('[da
 let admFb = [], admFbFilter = 'needs', admFbTodo = -1, admFbOpenId = null, admFbStatus = null;
 const needsReply = (t) => t.adminUnread || (t.kind === 'pin' ? t.status === 'new' : ['new', 'seen'].includes(t.status) && t.msgs[t.msgs.length - 1].from === 'user');
 async function loadAdmFb() {
+  if (!admFb.length) { $('#admInbox').innerHTML = Array.from({ length: 3 }, () => `<div class="fb-item sk-art" aria-hidden="true"><span class="row"><span class="sk" style="width:28px;height:28px;border-radius:999px"></span><span class="sk" style="width:90px;height:14px"></span></span><span class="sk" style="width:85%;height:14px"></span><span class="sk" style="width:60%;height:14px"></span></div>`).join(''); }
   const r = await send('adminFb', {}, true);
-  if (!r.ok) return;
+  if (!r.ok) { if (!admFb.length) $('#admInbox').innerHTML = '<p class="adm-empty">Couldn’t load the inbox. It will try again in a moment.</p>'; return; }
   admFb = r.items; renderAdmInbox();
   if (admFbOpenId && !$('#admThread').hidden) renderAdmThread(admFb.find((x) => x.id === admFbOpenId));
 }
@@ -2364,7 +2383,7 @@ async function openAdmThread(id) {
 function renderAdmThread(t) {
   const card = $('#admThreadCard');
   const draft = $('#atText') ? $('#atText').value : '', hadFocus = document.activeElement && document.activeElement.id === 'atText'; // keep what you were typing
-  if (!t) { card.innerHTML = '<span class="grab" aria-hidden="true"></span><p class="note">Loading…</p>'; return; }
+  if (!t) { card.innerHTML = '<span class="grab" aria-hidden="true"></span><div aria-busy="true" aria-label="Loading" style="display:flex;flex-direction:column;gap:12px"><div class="at-head"><span class="sk" style="width:44px;height:44px;border-radius:999px"></span><span class="sk" style="width:140px;height:16px"></span></div><span class="sk" style="width:75%;height:54px;border-radius:16px"></span><span class="sk" style="width:55%;height:40px;border-radius:16px;align-self:flex-end"></span><span class="sk" style="height:100px;border-radius:16px"></span></div>'; return; }
   const close = '<button class="iconbtn sheet-close" data-close="admThread" aria-label="Close"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" aria-hidden="true"><path d="M6 6l12 12M18 6L6 18"/></svg></button>';
   const msgs = t.msgs.map((m) => m.from === 'status' ? `<p class="sysline">Marked as ${esc(FB_STAT[m.text] || m.text)} · ${whenText(m.at)}</p>`
     : `<div class="bub ${m.from === 'admin' ? 'me' : 'them'}">${m.from === 'admin' ? '' : `<span class="by">${esc(t.name)}</span>`}${esc(m.text)}</div><span class="bub-t ${m.from === 'admin' ? 'r' : ''}">${whenText(m.at)}</span>`).join('');
@@ -2402,14 +2421,12 @@ $('#admThreadCard').addEventListener('click', async (e) => {
   const t = admFb.find((x) => x.id === admFbOpenId); if (!t) return;
   const s = e.target.closest('[data-st]'); if (s) { admFbStatus = s.dataset.st; $$('#admThreadCard [data-st]').forEach((b) => b.setAttribute('aria-pressed', String(b.dataset.st === admFbStatus))); paintAtSend(t); return; }
   const q = e.target.closest('[data-q]'); if (q) { const ta = $('#atText'); ta.value = q.dataset.q; if (/Fixed now/.test(q.dataset.q)) admFbStatus = 'fixed'; else if (/on the list/.test(q.dataset.q)) admFbStatus = 'planned'; else if (/Not planning/.test(q.dataset.q)) admFbStatus = 'wontdo'; $$('#admThreadCard [data-st]').forEach((b) => b.setAttribute('aria-pressed', String(b.dataset.st === (admFbStatus || t.status)))); paintAtSend(t); ta.focus(); return; }
-  if (e.target.closest('#atWatch')) { closeSheets(); adminWatch(t.code); return; }
-  if (e.target.closest('#atPin')) { const r = await send('adminFbPin', { id: t.id }, true); if (r.ok) { admFb = admFb.map((x) => (x.id === t.id ? r.item : x)); renderAdmThread(r.item); renderAdmInbox(); toast(`${t.name} can pick a new PIN now`); } else toast(r.error || 'Couldn’t do that.'); return; }
+  if (e.target.closest('#atWatch')) { const b = $('#atWatch'); await adminWatch(t.code, b); closeSheets(); return; }
+  if (e.target.closest('#atPin')) { const r = await withBusy($('#atPin'), 'Allowing…', () => send('adminFbPin', { id: t.id }, true)); if (r.ok) { admFb = admFb.map((x) => (x.id === t.id ? r.item : x)); renderAdmThread(r.item); renderAdmInbox(); toast(`${t.name} can pick a new PIN now`); } else toast(r.error || 'Couldn’t do that.'); return; }
   if (e.target.closest('#atSend')) {
     const text = $('#atText').value.trim(), st = admFbStatus && admFbStatus !== t.status ? admFbStatus : null;
     if (!text && !st) { $('#atErr').textContent = 'Write a reply or pick a status.'; return; }
-    const b = $('#atSend'); b.disabled = true;
-    const r = await send('adminFbReply', { id: t.id, text, status: st || undefined }, true);
-    b.disabled = false;
+    const r = await withBusy($('#atSend'), text ? 'Sending…' : 'Saving…', () => send('adminFbReply', { id: t.id, text, status: st || undefined }, true));
     if (!r.ok) { $('#atErr').textContent = r.error || 'Couldn’t send.'; return; }
     admFb = admFb.map((x) => (x.id === t.id ? r.item : x)); admFbStatus = null;
     renderAdmThread(r.item); renderAdmInbox(); toast(text ? `Sent to ${t.name}` : `Marked as ${FB_STAT[r.item.status]}`);
@@ -2435,13 +2452,13 @@ function admSetTab(tab) {
   $$('#admin .adm-sec').forEach((s) => s.classList.toggle('on', s.dataset.sec === tab));
 }
 $('.adm-tabs').addEventListener('click', (e) => { const b = e.target.closest('[data-tab]'); if (b) admSetTab(b.dataset.tab); });
-$('#admTables').addEventListener('click', (e) => { const b = e.target.closest('[data-watch]'); if (b) adminWatch(b.dataset.watch); });
+$('#admTables').addEventListener('click', (e) => { const b = e.target.closest('[data-watch]'); if (b) adminWatch(b.dataset.watch, b); });
 $('#admBack').onclick = () => showHome();
 $('#adminBtn').onclick = () => showAdmin();
 $('#gAdmBack').onclick = () => showAdmin();
 
-async function adminWatch(code) {
-  const r = await send('adminWatch', { code });
+async function adminWatch(code, btn) {
+  const r = await withBusy(btn && btn.classList.contains('btn') ? btn : null, 'Opening…', () => send('adminWatch', { code }));
   if (!r.ok) { if (view === 'admin') admPoll(); else showAdmin(); return; }
   clearTimeout(admTimer);
   adminWatching = r.code;

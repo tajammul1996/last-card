@@ -483,8 +483,8 @@ body.in-game .toast{font-size:13px;padding:7px 12px;max-width:340px}
 .toast{background:var(--ink);color:#14212c;padding:9px 14px;border-radius:12px;font-weight:600;font-size:14px;box-shadow:0 8px 24px rgba(0,0,0,.35);max-width:440px;text-align:center;animation:drop .25s ease-out}
 .toast.call,.toast.catch{background:var(--red);color:#fff}
 .toast.win{background:var(--gold);color:var(--gold-ink)}
-.toast.chat{background:var(--panel);color:var(--ink);border:1px solid var(--line);text-align:left}
-.toast.chat b{color:var(--gold)}
+.toast.chatmsg{background:var(--panel);color:var(--ink);border:1px solid var(--line);text-align:left}
+.toast.chatmsg b{color:var(--gold)}
 #updateBar{position:fixed;left:12px;right:12px;top:12px;z-index:70;background:var(--gold);color:var(--gold-ink);border-radius:14px;padding:10px 12px;display:flex;align-items:center;gap:10px;font-weight:700;max-width:536px;margin:0 auto}
 #updateBar span{flex:1;font-size:14px}
 #updateBar .btn{min-height:36px;background:var(--gold-ink);color:var(--gold);border:0}
@@ -923,7 +923,7 @@ body.in-game .toast{font-size:13px;padding:7px 12px;max-width:340px}
 .t2-turn .turnbar{margin:4px 0 0;height:5px}
 /* your hand */
 .handwrap.q2{background:transparent;border-top:0;padding:0;box-shadow:none;flex:none}
-.handwrap.q2 .hand{padding:30px 6px 16px}
+.handwrap.q2 .hand{padding:30px 6px calc(34px + env(safe-area-inset-bottom))}
 .handwrap.q2::before,.handwrap.q2::after{top:30px}
 .handwrap.q2 .hcard{position:relative}
 .handwrap.q2 .hcard.no .card{filter:brightness(.55) saturate(.6)}
@@ -936,7 +936,7 @@ body.in-game .toast{font-size:13px;padding:7px 12px;max-width:340px}
 .hand .hcard.sending::after{content:"";position:absolute;z-index:3;top:-46px;right:-6px;width:26px;height:26px;box-sizing:border-box;border-radius:50%;border:2px solid var(--gold);background:var(--felt) radial-gradient(circle,transparent 5px,transparent 5px);box-shadow:inset 0 0 0 4px var(--felt)}
 .hand .hcard.sending::before{content:"";position:absolute;z-index:4;top:-39px;right:1px;width:12px;height:12px;box-sizing:border-box;border-radius:50%;border:2px solid var(--gold);border-right-color:transparent;animation:lcspin .8s linear infinite}
 /* two buttons under the hand */
-.t2-acts{flex:none;display:grid;grid-template-columns:1fr 1fr;gap:10px;padding:6px 12px calc(14px + env(safe-area-inset-bottom))}
+.t2-acts{flex:none;display:grid;grid-template-columns:1fr 1fr;gap:10px;padding:10px 12px 0}
 .t2-extra{grid-column:1/-1;display:flex;gap:8px}
 .t2-extra .btn{flex:1;min-height:48px;font-size:15px}
 .t2-acts .t2-main,.t2-acts .t2-call{min-height:52px;border-radius:14px;font-size:16px;font-weight:800;padding:0 8px}
@@ -973,6 +973,18 @@ html:not(.booted) #home,html:not(.booted) #tabbar{display:none}
 #bootSk .bs-card{display:flex;flex-direction:column;gap:12px;padding:18px;border-radius:22px;background:#122f45;border:1px solid var(--line-2)}
 #bootSk .bs-slow{margin:auto 0 0;display:flex;align-items:center;justify-content:center;gap:10px;font-size:14px;color:var(--soft);text-align:center;opacity:0;animation:bsShow .3s 3s forwards}
 @keyframes bsShow{to{opacity:1}}
+.t2-tag.me{border-color:rgba(255,201,74,.35)}
+.t2-tag.me .t2-who b{color:var(--gold)}
+.t2-tag.me.cur{background:rgba(255,201,74,.16);border-color:var(--gold)}
+.t2-grid.c2{grid-template-columns:repeat(2,minmax(0,1fr))}
+/* four at the table: one row of four, picture above the name */
+.t2-grid.c4{grid-template-columns:repeat(4,minmax(0,1fr));gap:6px}
+.t2-grid.c4 .t2-tag{flex-direction:column;gap:4px;padding:8px 4px 6px;text-align:center;min-height:0}
+.t2-grid.c4 .t2-who{align-items:center;max-width:100%}
+.t2-grid.c4 .t2-who b{font-size:13px;max-width:100%}
+.t2-grid.c4 .t2-sub{font-size:11px}
+.sk-art{pointer-events:none}
+.adm-card .sk{margin:2px 0}
 </style>
 </head>
 <body>
