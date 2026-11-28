@@ -12,12 +12,16 @@ const ICON = {
   trophy: '<svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="#ffc94a" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M8 21h8M12 17v4M7 4h10v5a5 5 0 0 1-10 0V4zM17 6h3v2a3 3 0 0 1-3 3M7 6H4v2a3 3 0 0 0 3 3"/></svg>',
 };
 const IDLE_SKIP_S = 45;
+const BOOT_AT = window.LC_BOOT || Date.now();
 const isWide = () => matchMedia('(min-width:1024px)').matches;
 
 /* ---------- identity ---------- */
 let token = load('lc-token');
 if (!/^[a-zA-Z0-9]{16,64}$/.test(token)) { token = Array.from(crypto.getRandomValues(new Uint8Array(16)), (b) => b.toString(16).padStart(2, '0')).join(''); store('lc-token', token); }
 let session = load('lc-session'), me = null, build = null, last = null, ready = false;
+// the signed-in player is kept on the phone too, so Home can be drawn before the server answers
+function saveMe() { store('lc-me', me && session ? JSON.stringify({ name: me.name, key: me.key, slug: me.slug, protect: me.protect, admin: !!me.admin }) : ''); }
+try { const c = session && JSON.parse(load('lc-me') || 'null'); if (c && c.name) me = c; } catch (e) {}
 
 /* ---------- view state ---------- */
 let fbItems = [], fbUnread = 0, fbFrom = 'home', fbView = 'list', fbOpenId = null, fbKind = 'idea', fbDraft = '', fbQueued = null; // feedback
@@ -111,24 +115,54 @@ function toast(msg, kind, html) {
 function cardHTML(c, o) {
   o = o || {};
   const col = cc(c), v = cv(c), wild = col === 'w', lab = label(c), tag = o.tag || 'div', ul = v === '6' || v === '9' ? ' ul' : '';
-  const mid = wild ? (v === 'F' ? '+4' : '') : lab;
-  return `<${tag} class="card ${o.cls || ''}${col === 'y' ? ' inky' : ''}" style="--w:${typeof o.w === 'string' ? o.w : (o.w || 64) + 'px'};--c:${CVAR[col]}" ${o.attrs || ''} aria-label="${esc(o.aria || cardName(c))}"><span class="face"><span class="ring ${wild ? 'ring-wild' : ''}"></span><span class="mid${wild ? ' mid-wild' : ''}${ul}">${esc(mid)}</span>${wild && v !== 'F' ? '<span class="corner tl"><i class="wdot"></i></span><span class="corner br"><i class="wdot"></i></span>' : `<span class="corner tl${ul}">${esc(lab)}</span><span class="corner br${ul}">${esc(lab)}</span>`}</span></${tag}>`;
+  return `<${tag} class="card flat ${o.cls || ''}${col === 'y' ? ' inky' : ''}${wild ? ' wild' : ''}" style="--w:${typeof o.w === 'string' ? o.w : (o.w || 64) + 'px'};--c:${CVAR[col]}" ${o.attrs || ''} aria-label="${esc(o.aria || cardName(c))}"><span class="face"><span class="mid${lab.length > 1 ? ' two' : ''}${ul}">${esc(lab)}</span><span class="corner tl${ul}">${esc(lab)}</span></span></${tag}>`;
 }
 function backHTML(w, cls) { return `<div class="card back ${cls || ''}" style="--w:${typeof w === 'string' ? w : w + 'px'}"><span class="face"><span class="ring"></span><span class="wordmark">Last<br>Card</span></span></div>`; }
 
 /* ---------- server calls ---------- */
-function send(ev, data, quiet) {
+// calls made while the connection is still coming up wait for it (up to 12 s) instead of failing at once
+let connReady = false; const readyWaiters = [];
+function whenReady(ms) {
+  if (socket.connected && connReady) return Promise.resolve(true);
+  if (!socket.once) return Promise.resolve(false);
+  return new Promise((r) => { const f = () => { clearTimeout(t); r(true); }; const t = setTimeout(() => { const i = readyWaiters.indexOf(f); if (i >= 0) readyWaiters.splice(i, 1); r(false); }, ms); readyWaiters.push(f); });
+}
+function send(ev, data, quiet, ms) {
   if (practice && curCode === PRACTICE) return Promise.resolve(practiceAct(ev, data || {}));
   // watching as admin is look-only: nothing that would touch the table leaves this phone
   if (adminWatching && !/^(admin|hello|vapid|pushSub|leaderboard|login|logout|checkName)/.test(ev)) return Promise.resolve({ ok: false });
-  return new Promise((res) => {
-    if (!socket.connected) { if (!quiet) toast('Not connected yet. Hang on a second.'); return res({ ok: false, error: 'Not connected yet. Hang on a second.' }); }
-    socket.timeout(8000).emit(ev, data || {}, (err, r) => {
-      if (err) { if (!quiet) toast('The server didn’t answer. Try again.'); return res({ ok: false, error: 'The server didn’t answer. Try again.' }); }
+  return new Promise(async (res) => {
+    if (!(socket.connected && (connReady || ev === 'hello')) && (ev === 'hello' || !(await whenReady(12000)))) { if (!quiet) toast('Not connected yet. Hang on a second.'); return res({ ok: false, error: 'Not connected yet. Hang on a second.', net: true }); }
+    const tk = netWait(1);
+    socket.timeout(ms || 15000).emit(ev, data || {}, (err, r) => {
+      netWait(-1, tk);
+      if (err) { if (!quiet) toast('The server didn’t answer. Try again.'); return res({ ok: false, error: 'The server didn’t answer. Try again.', net: true }); }
       if (r && !r.ok && r.error && !quiet) toast(r.error);
       res(r || { ok: false });
     });
   });
+}
+
+// A button that waits keeps its size and colour; a spinner and what it's doing replace the label.
+// After 7 s it says "Still trying…". If the server can't be reached it says "Try again" and works again.
+async function withBusy(btn, verb, fn) {
+  if (!btn) return fn();
+  if (btn.dataset.busy) return new Promise(() => {}); // a second tap while waiting does nothing
+  const html = btn.innerHTML, w = btn.offsetWidth;
+  btn.dataset.busy = '1'; btn.classList.add('is-busy'); btn.classList.remove('is-failed'); btn.setAttribute('aria-busy', 'true');
+  if (w) btn.style.minWidth = w + 'px';
+  btn.innerHTML = `<i class="spin" aria-hidden="true"></i><span>${esc(verb)}</span>`;
+  const slow = setTimeout(() => { const sp = btn.querySelector('span'); if (sp && btn.dataset.busy) sp.textContent = 'Still trying…'; }, 7000);
+  let r;
+  try { r = await fn(); } finally { clearTimeout(slow); delete btn.dataset.busy; btn.classList.remove('is-busy'); btn.removeAttribute('aria-busy'); }
+  if (!btn.isConnected) return r;
+  const restore = () => { btn.classList.remove('is-failed'); btn.innerHTML = html; btn.style.minWidth = ''; };
+  if (r && r.ok === false && r.net) {
+    btn.classList.add('is-failed');
+    btn.innerHTML = '<svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M3 12a9 9 0 1 0 3-6.7"/><path d="M3 4v5h5"/></svg><span>Try again</span>';
+    setTimeout(() => { if (btn.classList.contains('is-failed') && !btn.dataset.busy) restore(); }, 3500);
+  } else restore();
+  return r;
 }
 
 /* ---------- screens + routing ---------- */
@@ -277,9 +311,7 @@ async function goName(name, picked = false) {
   name = (name || '').trim().replace(/^@/, '');
   if (emailOn && name.includes('@')) { await sendSignInCode(name); return; }
   if (name.length < 2) { $('#siErr').textContent = 'Type a username first.'; const n = $('#siName'); if (n) n.focus(); return; }
-  $('#siGo').disabled = true;
-  const r = await send('checkName', { name }, true);
-  $('#siGo').disabled = false;
+  const r = await withBusy($('#siGo'), 'Checking…', () => send('checkName', { name }, true));
   if (!r.ok) { $('#siErr').textContent = 'Couldn’t check that name. Try again.'; return; }
   if (!r.valid) { authName = name; setHint('bad', r.error); track('signin_name_checked', { result: 'invalid', picked_known: picked }); return; }
   track('signin_name_checked', { result: r.available ? 'new' : r.reset ? 'reset' : 'returning', picked_known: picked });
@@ -294,22 +326,18 @@ async function goName(name, picked = false) {
   setTimeout(() => { const p = $('#siPin'); if (p) p.focus(); }, 30);
 }
 async function claimUsername(name) {
-  $('#siGo').disabled = true;
-  const r = await send('login', { name, mode: 'guest', known: knownNames().filter((k) => k.name.toLowerCase() !== name.toLowerCase()).length }, true);
-  $('#siGo').disabled = false;
+  const r = await withBusy($('#siGo'), 'Signing in…', () => send('login', { name, mode: 'guest', known: knownNames().filter((k) => k.name.toLowerCase() !== name.toLowerCase()).length }, true));
   if (!r.ok) { authStep = 'name'; renderAuth(); setHint('bad', r.error || 'Couldn’t claim that. Try again.'); if (r.fix) $('#siFix').innerHTML = `<button type="button" class="fixchip" data-fix="${esc(r.fix)}">Use @${esc(r.fix)}</button>`; return; }
   finishSignIn(r);
 }
 async function sendSignInCode(who) {
-  $('#siGo').disabled = true;
-  const r = await send('emailStart', { purpose: 'signin', who }, true);
-  $('#siGo').disabled = false;
+  const r = await withBusy($('#siGo'), 'Sending code…', () => send('emailStart', { purpose: 'signin', who }, true));
   if (!r.ok) { $('#siErr').textContent = r.error || 'Couldn’t send a code. Try again.'; return; }
   authInfo = { ...(authInfo || {}), id: r.id, to: r.to, who }; authStep = 'code'; renderAuth();
   setTimeout(() => { const c = $('#siCode'); if (c) c.focus(); }, 30);
 }
 function finishSignIn(r) {
-  me = { name: r.name, key: r.key, slug: r.slug, protect: r.protect, admin: !!r.admin }; session = r.session; store('lc-session', session); store('lc-nick', r.name); last = r.last || last;
+  me = { name: r.name, key: r.key, slug: r.slug, protect: r.protect, admin: !!r.admin }; session = r.session; store('lc-session', session); store('lc-nick', r.name); last = r.last || last; saveMe();
   rememberName(r.name); resetAuth(); loadFb(); phWho();
   $('#signin').hidden = true;
   toast(r.created ? `Welcome, ${r.name}! After a round, add your email to keep your wins.` : r.newPin ? `New PIN saved. Welcome back, ${r.name}!` : `Signed in as ${r.name}`);
@@ -359,9 +387,7 @@ $('#siForm').addEventListener('submit', async (e) => {
   if (authStep === 'code') {
     const code = $('#siCode').value;
     if (!/^\d{6}$/.test(code)) { err.textContent = 'Enter the 6-digit code from the email.'; $('#siCode').focus(); return; }
-    $('#siGo').disabled = true;
-    const r = await send('emailVerify', { id: authInfo.id, code, known: knownNames().length }, true);
-    $('#siGo').disabled = false;
+      const r = await withBusy($('#siGo'), 'Checking code…', () => send('emailVerify', { id: authInfo.id, code, known: knownNames().length }, true));
     if (!r.ok) { err.textContent = r.error || 'That code didn’t work.'; const c = $('#siCode'); c.value = ''; c.focus(); return; }
     finishSignIn(r); return;
   }
@@ -369,9 +395,7 @@ $('#siForm').addEventListener('submit', async (e) => {
   if (!/^\d{4}$/.test(pin)) { err.textContent = authStep === 'back' ? 'Enter your 4-digit PIN.' : 'Choose a 4-digit PIN (numbers only).'; $('#siPin').focus(); return; }
   // a new name on a phone that already has a player: check once that it's really someone else
   if (authStep === 'new' && !guardOk && knownNames().some((k) => k.name.toLowerCase() !== authName.toLowerCase())) { authStep = 'guard'; renderAuth(); const y = $('#gdYes'); if (y) y.focus(); return; }
-  $('#siGo').disabled = true;
-  const r = await send('login', { name: authName, pin, mode: authStep === 'new' ? 'new' : authStep === 'reset' ? 'reset' : 'back', known: knownNames().filter((k) => k.name.toLowerCase() !== authName.toLowerCase()).length }, true);
-  $('#siGo').disabled = false;
+  const r = await withBusy($('#siGo'), 'Signing in…', () => send('login', { name: authName, pin, mode: authStep === 'new' ? 'new' : authStep === 'reset' ? 'reset' : 'back', known: knownNames().filter((k) => k.name.toLowerCase() !== authName.toLowerCase()).length }, true));
   if (!r.ok) {
     if (r.taken) { authStep = 'name'; renderAuth(); setHint('bad', r.error); return; }
     err.textContent = r.error || 'Couldn’t sign in. Try again.';
@@ -383,7 +407,7 @@ $('#siForm').addEventListener('submit', async (e) => {
 async function switchUser() {
   await send('logout', { session }, true);
   if (ph) { try { ph.reset(); phSuper(); } catch (e) {} }
-  me = null; session = ''; store('lc-session', ''); last = null;
+  me = null; session = ''; store('lc-session', ''); store('lc-me', ''); last = null;
   if (view === 'game') { curCode = null; G = null; setHash(''); }
   $('#signin').hidden = true;
   route();
@@ -417,6 +441,9 @@ function phWho() {
 function startAnalytics(cfg) {
   if (!cfg || phStarted || (me && me.admin)) { if (!cfg) phQueue = []; return; }
   phStarted = true;
+  // analytics wait until the game is up and the phone is idle; no session replay on slow or data-saving connections
+  const cn = navigator.connection || {}, slowNet = !!cn.saveData || /(^|-)2g|3g/.test(cn.effectiveType || '');
+  const go = () => {
   const s = document.createElement('script');
   s.async = true; s.crossOrigin = 'anonymous'; s.src = cfg.assets + '/static/array.js';
   s.onload = () => {
@@ -424,12 +451,14 @@ function startAnalytics(cfg) {
     p.init(cfg.key, {
       api_host: cfg.host, autocapture: false, capture_pageview: true, capture_pageleave: false, // one page view per load, so PostHog's setup check and web analytics see the app disable_surveys: true,
       persistence: 'localStorage', person_profiles: 'always', bootstrap: { distinctID: cfg.deviceId },
-      session_recording: { maskAllInputs: true, maskTextSelector: PH_MASK },
+      session_recording: { maskAllInputs: true, maskTextSelector: PH_MASK }, disable_session_recording: slowNet,
       loaded: (x) => { ph = x; phSuper(); phWho(); phQueue.splice(0).forEach(([e, pr]) => track(e, pr)); },
     });
   };
   s.onerror = () => { phQueue = []; }; // blocked (ad blocker): the game carries on without it
   document.head.appendChild(s);
+  };
+  if (window.requestIdleCallback) requestIdleCallback(go, { timeout: 5000 }); else setTimeout(go, 2500);
 }
 let openedAt = 0;
 function trackOpened() {
@@ -443,10 +472,11 @@ window.addEventListener('error', (e) => { track('client_error', { message: Strin
 
 /* ---------- connection ---------- */
 socket.on('connect', async () => {
-  $('#conn').hidden = true;
+  everConnected = true; heard(); connPaint();
   const r = await send('hello', { token, session, installed: isStandalone() }, true);
-  if (r.build) { if (!build) build = r.build; else if (r.build !== build) $('#updateBar').hidden = false; }
-  if (r.ok) { me = r.account || null; emailOn = !!r.emailOn; if (!r.sessionValid) { session = ''; store('lc-session', ''); } last = r.last || null; }
+  if (r.build) { if (!build) build = (window.LC_V && window.LC_V !== '__V__' ? window.LC_V : '') || r.build; if (r.build !== build) $('#updateBar').hidden = false; } // a saved copy of the app that's older than the server: offer the new one
+  if (r.ok) { me = r.account || null; emailOn = !!r.emailOn; if (!r.sessionValid) { session = ''; store('lc-session', ''); } last = r.last || null; saveMe(); }
+  if (r.ok) { connReady = true; readyWaiters.splice(0).forEach((f) => f()); }
   if (r.ok && !phStarted) { startAnalytics(r.analytics); if (r.analytics) trackOpened(); } else phWho();
   ready = true; $('#homeNote').textContent = '';
   if (view === 'game' && curCode && !hashCode() && !practice && !adminWatching) setHash(curCode);
@@ -456,7 +486,40 @@ socket.on('connect', async () => {
   else if (!practice) route();
   maybeAskOnOpen();
 });
-socket.on('disconnect', () => { setTimeout(() => { if (!socket.connected) $('#conn').hidden = false; }, 1500); });
+socket.on('disconnect', () => { connReady = false; setTimeout(connPaint, 1600); });
+/* One bar at the top for connection trouble, never over your cards:
+   weak (a move is taking over 3 s, or nothing heard from the server for 15 s), offline (reconnecting), back online.
+   Before the first connection it says the connection is slow after 4 s. */
+let everConnected = false, lastHeard = Date.now(), connShown = '', connBackT = null;
+const waits = new Set();
+function heard() { lastHeard = Date.now(); }
+function netWait(d, tk) { if (d > 0) { const t = { at: Date.now() }; waits.add(t); return t; } waits.delete(tk); heard(); connPaint(); }
+if (socket.io) socket.io.on('ping', () => { heard(); connPaint(); });
+if (socket.onAny) socket.onAny(heard);
+function connState() {
+  const now = Date.now();
+  if (!socket.connected) return everConnected ? 'off' : now - BOOT_AT > 4000 ? 'slow' : '';
+  for (const w of waits) if (now - w.at > 3000) return 'weak';
+  return now - lastHeard > 15000 ? 'weak' : '';
+}
+function connPaint() {
+  const st = connState(), el = $('#conn');
+  if (st === connShown) return;
+  const was = connShown; connShown = st; clearTimeout(connBackT);
+  if (!st) {
+    if (was === 'off' || was === 'weak') { setConn('back', 'Back online'); connBackT = setTimeout(() => { if (!connShown) el.hidden = true; }, 1800); }
+    else el.hidden = true;
+    return;
+  }
+  setConn(st, st === 'weak' ? (view === 'game' && G && G.status === 'playing' ? 'Weak signal · we’ll hold your turn' : 'Weak signal · this may be slow') : st === 'off' ? 'Offline · reconnecting…' : 'Slow connection · still connecting');
+}
+function setConn(kind, text) {
+  const el = $('#conn');
+  el.className = 'cn-' + kind; el.hidden = false;
+  el.innerHTML = `${kind === 'back' ? '<svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="3" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M5 12.5l4.5 4.5L19 7.5"/></svg>' : kind === 'weak' ? '<svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.6" stroke-linecap="round" aria-hidden="true"><path d="M4 20v-3M9 20v-6"/><path d="M14 20v-9M19 20V8" opacity=".3"/></svg>' : '<i class="spin" aria-hidden="true"></i>'}<span>${esc(text)}</span>${kind === 'off' || kind === 'slow' ? '<button type="button" id="connRetry">Retry</button>' : ''}`;
+  const b = $('#connRetry'); if (b) b.onclick = () => { if (socket.disconnect) { socket.disconnect(); socket.connect(); } else location.reload(); };
+}
+setInterval(connPaint, 1000);
 socket.on('connect_error', () => {
   if (ready) return;
   $('#homeNote').textContent = 'Waking up the game server. This can take up to a minute the first time.';
@@ -659,16 +722,25 @@ function paintMyTable() {
   const link = myLink(), open = !!(last && last.mine);
   $('#myLink').innerHTML = esc(location.host) + '/t/<b>' + esc(me.slug || slugFor(me.name)) + '</b> · same link every time';
   $('#waBtn').href = waHref(shareText(me.name, link));
-  const st = $('#mtStatus'); st.classList.toggle('open', open);
-  st.lastElementChild.textContent = open ? (last.players && last.players.length ? `Open · ${last.players.length + 1} at the table` : 'Open · waiting for friends') : 'Closed';
+  const st = $('#mtStatus'); st.classList.toggle('open', open); st.classList.toggle('wait', !connReady);
+  st.lastElementChild.textContent = !connReady ? 'Connecting' : open ? (last.players && last.players.length ? `Open · ${last.players.length + 1} at the table` : 'Open · waiting for friends') : 'Closed';
   $('#createLbl').textContent = open ? 'Go to your table' : 'Open table';
   paintLastGame();
 }
 // your last game: the people you played with most recently, one tap from a rematch
+// grey rows in the shape of what's coming, so nothing jumps when it arrives
+const SK = {
+  lastGame: () => `<section class="lastgame sk-wrap" aria-busy="true" aria-label="Loading your last game"><span class="sk" style="width:140px;height:12px"></span><div class="lg-who"><span class="sk" style="width:84px;height:40px;border-radius:999px"></span><div style="flex:1;display:flex;flex-direction:column;gap:8px"><span class="sk" style="height:14px"></span><span class="sk" style="width:65%;height:12px"></span></div></div><span class="sk" style="height:50px;border-radius:14px"></span></section>`,
+  rows: (n, h) => Array.from({ length: n }, (_, i) => `<li class="sk-row" aria-hidden="true" style="min-height:${h || 52}px"><span class="sk" style="width:36px;height:36px;border-radius:999px"></span><span class="sk" style="width:${[120, 90, 140, 100, 80, 110][i % 6]}px;height:14px"></span><span style="flex:1"></span><span class="sk" style="width:48px;height:14px"></span></li>`).join(''),
+};
+let lastGameSeen = false;
 async function paintLastGame() {
   const box = $('#lastGameBox');
   if (!me || offline) { box.innerHTML = ''; return; }
+  if (!box.innerHTML.trim() && (lastGameSeen || load('lc-had-last') === '1')) box.innerHTML = SK.lastGame();
   const r = await send('mates', {}, true);
+  if (r.ok) { lastGameSeen = !!r.list.length; store('lc-had-last', r.list.length ? '1' : ''); }
+  if (!r.ok && box.querySelector('.sk-wrap')) box.innerHTML = '';
   if (view !== 'home' || !r.ok || !r.list.length) { if (r.ok) box.innerHTML = ''; return; }
   const top = r.list[0].last, group = r.list.filter((m) => top - m.last < 3 * 3600_000).slice(0, 5);
   const here = new Set(last && last.players ? last.players : []);
@@ -679,11 +751,15 @@ async function paintLastGame() {
     <div class="lg-who"><span class="stack" aria-hidden="true">${group.slice(0, 3).map((m) => avatarFor(m.key, m.name)).join('')}</span><b>${esc(listNames(names.slice(0, 3)))}${names.length > 3 ? ` +${names.length - 3}` : ''}</b></div>
     <button class="btn rematch block" id="rematchBtn">Rematch: open table and ping ${group.length === 1 ? esc(names[0]) : 'all ' + group.length}</button>
   </section>`;
+  // open the table first, then ping everyone at once (not one by one)
   $('#rematchBtn').onclick = async () => {
-    const b = $('#rematchBtn'); b.disabled = true;
+    const b = $('#rematchBtn');
     track('rematch_tapped', { people: group.length });
-    let n = 0; for (const m of group) { const x = await send('ping', { key: m.key }, true); if (x.ok) n++; }
-    if (await createTable('rematch')) toast(n ? `Pinged ${n === group.length ? 'everyone' : n}. They’ll get a buzz.` : 'Your table is open.');
+    const r = await withBusy(b, 'Opening your table…', async () => ({ ok: await createTable('rematch') }));
+    if (!r.ok) return;
+    const res = await Promise.all(group.map((m) => send('ping', { key: m.key }, true)));
+    const n = res.filter((x) => x.ok).length;
+    toast(n ? `Pinged ${n === group.length ? (n === 1 ? names[0] : 'all ' + n) : n}. They’ll get a buzz.` : 'Your table is open.', n ? 'win' : '');
   };
 }
 const YI = {
@@ -757,16 +833,16 @@ async function openInviteSheet() {
   $('#isCopy').onclick = () => { track('invite_shared', { method: 'copy', from: 'sheet' }); copyLink(link); };
   $('#isQrBtn').onclick = () => { const q = $('#isQr'); q.hidden = !q.hidden; $('#isQrBtn').setAttribute('aria-expanded', String(!q.hidden)); if (!q.hidden) track('invite_shared', { method: 'qr', from: 'sheet' }); };
   if (!me) return;
+  if (load('lc-had-last') === '1') $('#isMates').innerHTML = `<p class="is-h">Played with recently</p><ul class="mates" aria-busy="true">${SK.rows(3, 52)}</ul>`;
   const r = await send('mates', {}, true);
-  if (!r.ok || !r.list.length || $('#inviteSheet').hidden) return;
+  if (!r.ok || !r.list.length || $('#inviteSheet').hidden) { if ($('#isMates')) $('#isMates').innerHTML = ''; return; }
   const here = new Set((G.players || []).map((p) => p.name));
   const list = r.list.filter((m) => !here.has(m.name)).slice(0, 6);
-  if (!list.length) return;
+  if (!list.length) { $('#isMates').innerHTML = ''; return; }
   $('#isMates').innerHTML = `<p class="is-h">Played with recently</p><ul class="mates">${list.map((m) => `<li>${avatarFor(m.key, m.name)}<span class="t"><b>${esc(m.name)}</b><span>${m.online ? 'Online now' : 'Played ' + esc(daysAgoText(m.last))}</span></span><button class="ping" type="button" data-ping="${esc(m.key)}">Ping</button></li>`).join('')}</ul>`;
   $$('#isMates [data-ping]').forEach((b) => { b.onclick = async () => {
-    b.disabled = true;
-    const x = await send('ping', { key: b.dataset.ping });
-    if (x.ok) { b.textContent = 'Pinged'; b.classList.add('done'); } else b.disabled = false;
+    const x = await withBusy(b, 'Pinging…', () => send('ping', { key: b.dataset.ping }));
+    if (x.ok) { b.textContent = 'Pinged'; b.classList.add('done'); b.disabled = true; }
   }; });
 }
 function daysAgoText(t) { const d = Math.floor((Date.now() - t) / 864e5); return d <= 0 ? 'today' : d === 1 ? 'yesterday' : d < 7 ? d + ' days ago' : d < 14 ? 'last week' : Math.round(d / 7) + ' weeks ago'; }
@@ -813,9 +889,10 @@ function showKnock(host) {
   $('#kPractice').onclick = () => { showHome(); openPracticeSetup(); };
   $('#kHome').onclick = () => showHome();
   $('#knockBtn').onclick = async () => {
-    const b = $('#knockBtn'); b.disabled = true;
-    const r = await send('knock', { slug: host.slug });
-    if (!r.ok) { b.disabled = false; return; }
+    const b = $('#knockBtn');
+    const r = await withBusy(b, 'Knocking…', () => send('knock', { slug: host.slug }));
+    if (!r.ok) return;
+    b.disabled = true;
     b.textContent = `${host.name} knows you’re here`;
     $('#kcNote').textContent = `Keep this page open. You’ll go to the table as soon as ${host.name} opens it.`;
     // check every 8 seconds for 10 minutes
@@ -845,9 +922,8 @@ document.addEventListener('click', (e) => {
 
 async function createTable(from = 'home') {
   closeSheets();
-  $('#createBtn').disabled = true;
-  const r = await send('create', { from, hadInvite: !!invitePeek }, true);
-  $('#createBtn').disabled = false;
+  const r = await withBusy(from === 'rematch' ? null : $('#createBtn'), 'Opening…', () => send('create', { from, hadInvite: !!invitePeek }, true));
+  if (r.busy) return false;
   if (r.ok) { clearInvite(); enterGame(r.code); return true; }
   $('#homeErr').textContent = r.error || 'Couldn’t open your table.';
   return false;
@@ -1000,9 +1076,8 @@ function showInvite(info) {
   $('#invOwn').onclick = () => { track('invite_dismissed', { table_code: info.code }); showHome(); };
   const sw = $('#invSwitch'); if (sw) sw.onclick = async () => { await switchUser(); };
   $('#invJoin').onclick = () => needSignIn(async () => {
-    const btn = $('#invJoin'); if (btn) btn.disabled = true;
-    const r = await send('join', { code: info.code, via: joinVia }, true);
-    if (btn) btn.disabled = false;
+    const r = await withBusy($('#invJoin'), 'Joining…', () => send('join', { code: info.code, via: joinVia }, true));
+    if (r.busy) return;
     if (r.ok) { clearInvite(); enterGame(info.code); }
     else if (r.waiting) showWaiting(info, r.host);
     else if (r.needLogin) { me = null; openSignIn(() => $('#invJoin').click()); }
@@ -1046,8 +1121,9 @@ async function showBoard(from) {
   boardFrom = from || 'home'; show('board');
   if (boardFrom === 'home') setHash('leaderboard');
   $$('#lbPeriod button').forEach((b) => b.setAttribute('aria-pressed', String(b.dataset.period === boardPeriod)));
-  $('#lbRows').innerHTML = '<li class="lbrow"><span></span><span class="nm"><b>Loading…</b></span><span></span></li>';
+  $('#lbRows').innerHTML = SK.rows(8, 56); $('#lbRows').setAttribute('aria-busy', 'true');
   const r = await send('leaderboard', { game: boardGame, period: boardPeriod, limit: 50 }, true);
+  $('#lbRows').removeAttribute('aria-busy');
   if (view !== 'board') return;
   if (!r.ok) { $('#lbRows').innerHTML = '<li class="lbrow"><span></span><span class="nm"><b>Couldn’t load the leaderboard. Try again.</b></span><span></span></li>'; return; }
   const games = Object.assign({ all: 'All games' }, r.games || {});
@@ -1244,6 +1320,28 @@ function onState(s) {
   render();
   fxFlying = false;
   if (fx && view === 'game') runFx(fx, from);
+  maybeMissed();
+}
+// back after losing signal and being skipped: say so once, and that your cards are safe
+let missedShown = '';
+function maybeMissed() {
+  const m = G && G.missed; if (!m || view !== 'game' || G.practice) return;
+  const k = curCode + ':' + m.away; if (missedShown === k) return; missedShown = k;
+  const sec = Math.max(1, Math.round(m.away / 1000)), away = sec < 60 ? sec + ' s' : Math.floor(sec / 60) + ' min' + (sec % 60 ? ' ' + (sec % 60) + ' s' : '');
+  const n = (G.hand || []).length;
+  const el = document.createElement('div'); el.className = 'sheet'; el.style.position = 'fixed'; el.style.zIndex = '55';
+  el.innerHTML = `<div class="sheet-card" role="dialog" aria-modal="true" aria-labelledby="msT">
+    <span class="grab" aria-hidden="true"></span>
+    <span class="ms-ic" aria-hidden="true"><svg width="26" height="26" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><path d="M2 8.5a15 15 0 0 1 20 0M5.5 12a10 10 0 0 1 13 0M9 15.5a5 5 0 0 1 6 0M12 19h.01"/></svg></span>
+    <h2 id="msT">You were skipped while offline</h2>
+    <p class="note" style="margin:0">You were away for ${away}${m.skips > 1 ? ` and missed ${m.skips} turns` : ''}.</p>
+    <div class="ms-ok"><svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="3" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M5 12.5l4.5 4.5L19 7.5"/></svg><span>${m.took ? `You took the ${m.took} cards stacked on you. You have ${n} now.` : `Your ${n} card${n === 1 ? ' is' : 's are'} just as you left ${n === 1 ? 'it' : 'them'}.`}</span></div>
+    <button class="btn gold block" style="min-height:56px">Back to the game</button>
+  </div>`;
+  const close = () => { el.remove(); send('seenMissed', {}, true); };
+  el.querySelector('button').onclick = close;
+  el.addEventListener('click', (e) => { if (e.target === el) close(); });
+  document.body.appendChild(el);
 }
 function render() {
   if (view !== 'game' || !G) return;
@@ -1371,8 +1469,9 @@ function openKeep(from) {
     const f = $('#kpForm'); if (!f) return;
     const err = $('#kpErr');
     if (step === 'email') { $('#kpLater').onclick = () => { track('keep_skipped', { from }); $('#keepSheet').hidden = true; }; setTimeout(() => $('#kpEmail').focus(), 40); f.onsubmit = async (e) => {
-      e.preventDefault(); const b = f.querySelector('.btn.gold'); b.disabled = true;
-      const r = await send('emailStart', { purpose: 'add', who: $('#kpEmail').value }, true); b.disabled = false;
+      e.preventDefault(); const b = f.querySelector('.btn.gold');
+      const r = await withBusy(b, 'Sending code…', () => send('emailStart', { purpose: 'add', who: $('#kpEmail').value }, true));
+      if (r.busy) return;
       if (!r.ok) { err.textContent = r.error || 'Couldn’t send a code.'; return; }
       keepInfo = { id: r.id, to: r.to }; paint('code');
     }; }
@@ -1381,8 +1480,9 @@ function openKeep(from) {
       $('#kpBack').onclick = () => paint('email');
       $('#kpCode').oninput = (e) => { e.target.value = e.target.value.replace(/\D/g, '').slice(0, 6); if (e.target.value.length === 6) f.requestSubmit(); };
       f.onsubmit = async (e) => {
-        e.preventDefault(); const b = f.querySelector('.btn.gold'); b.disabled = true;
-        const r = await send('emailVerify', { id: keepInfo.id, code: $('#kpCode').value }, true); b.disabled = false;
+        e.preventDefault(); const b = f.querySelector('.btn.gold');
+        const r = await withBusy(b, 'Checking code…', () => send('emailVerify', { id: keepInfo.id, code: $('#kpCode').value }, true));
+        if (r.busy) return;
         if (!r.ok) { err.textContent = r.error || 'That code didn’t work.'; $('#kpCode').value = ''; return; }
         me.protect = 'email'; paint('done'); paintFbDots(); if (G && G.status === 'over') render(); else if (view === 'home') showHome(homeTab);
       };
@@ -1516,47 +1616,61 @@ function lastMoveText() {
 }
 // Everyone sits in one fixed row, left to right in play order; only the highlight moves.
 // A Reverse flips the row once so left to right is still the order of play. No scrolling: up to 10 fit.
-function queueHTML(myTurn) {
-  const n = G.order.length, playing = G.status === 'playing', curU = G.order[G.turn];
-  const seats = G.dir === -1 ? G.order.slice().reverse() : G.order.slice();
-  const nextU = playing ? G.order[mod(G.turn + (G.dir === -1 ? -1 : 1), n)] : null;
-  const tier = n <= 5 ? 'l' : n <= 7 ? 'm' : 's';
+// Phone table: name tags for everyone else in play order, the piles, one turn box, your hand, two buttons.
+function skipLeft() { return G && G.skipAt ? Math.max(0, Math.ceil((G.skipAt + G.clockSkew - Date.now()) / 1000)) : 0; }
+function seatsHTML() {
+  const n = G.order.length, playing = G.status === 'playing', curU = G.order[G.turn], step = G.dir === -1 ? -1 : 1;
+  const mi = G.order.indexOf(G.me), from = mi >= 0 ? mi : mod(G.turn - step, n);
+  const others = []; for (let i = 1; i <= n; i++) { const u = G.order[mod(from + i * step, n)]; if (u !== G.me && !others.includes(u)) others.push(u); }
+  const nextU = playing ? G.order[mod(G.turn + step, n)] : null;
   const revTag = playing && n > 2 && revMark && revMark.round === G.round && revMark.turnAt === G.turnAt;
-  const arrow = '<svg width="16" height="10" viewBox="0 0 16 10" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M1 5h13M10 1l4 4-4 4"/></svg>';
-  const sep = '<li class="qsep" aria-hidden="true"><svg width="8" height="12" viewBox="0 0 8 12" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><path d="M2 2l4 4-4 4"/></svg></li>';
-  const items = seats.map((u, i) => {
-    const isCur = playing && u === curU, me = u === G.me, c = count(u), off = !isOnline(u);
-    const label = me ? 'You' : nameOf(u);
-    let sub = '', subCls = '';
-    if (isCur) { sub = me ? 'Your turn' : G.practice ? 'thinking…' : off ? 'Offline' : `<span id="turnClock">${clockText(turnLeft())}</span>`; subCls = 'now'; }
-    else if (off) sub = 'Offline';
+  const tags = others.map((u) => {
+    const isCur = playing && u === curU, c = count(u), off = !isOnline(u);
+    let sub = c === 1 ? 'Last card!' : c + ' cards', cls = c === 1 ? 'warn' : '';
+    if (isCur) {
+      if (G.practice) sub = 'Thinking…';
+      else if (off && G.skipAt) sub = 'Skips in <span id="skipClock">0:' + String(skipLeft()).padStart(2, '0') + '</span>';
+      else sub = 'Playing · <span id="turnClock">' + clockText(turnLeft()) + '</span>';
+      cls = off ? 'warn' : 'now';
+    } else if (off) { sub = 'Offline'; cls = 'warn'; }
     else if (playing && u === nextU && n > 2) sub = 'next';
-    else if (playing && c === 1) { sub = 'Last card'; subCls = 'warn'; }
-    const aria = `${esc(label)}, ${c} card${c === 1 ? '' : 's'}${isCur ? ', playing now' : u === nextU && n > 2 ? ', next' : ''}${off ? ', offline' : ''}`;
-    return `<li class="${isCur ? 'cur' : ''} ${me ? 'me' : ''} ${off ? 'off' : ''}" data-u="${esc(u)}" aria-label="${aria}"${isCur ? ' aria-current="true"' : ''}><span class="qavw">${av(u, '', false)}<span class="qct ${c === 1 ? 'one' : ''}" aria-hidden="true">${c}</span></span><span class="qn">${esc(label)}</span><span class="qs ${subCls}">${sub}</span></li>` + (tier !== 's' && i < n - 1 ? sep : '');
+    const aria = `${esc(nameOf(u))}, ${c} card${c === 1 ? '' : 's'}${isCur ? ', playing now' : ''}${off ? ', offline' : ''}`;
+    return `<li class="t2-tag ${isCur ? 'cur' : ''} ${off ? 'off' : ''}" data-u="${esc(u)}" aria-label="${aria}"${isCur ? ' aria-current="true"' : ''}><span class="qavw">${av(u, '', false)}<span class="qct ${c === 1 ? 'one' : ''}" aria-hidden="true">${c}</span></span><span class="t2-who"><b>${esc(nameOf(u))}</b><span class="t2-sub ${cls}" aria-hidden="true">${sub}</span></span></li>`;
   }).join('');
-  const right = revTag ? '<span class="qrev">⇄ Order reversed</span>' : n === 2 ? '<span class="qhint2">1 vs 1</span>' : tier === 's' ? `<span class="qhint2">${n} players</span>` : '<span class="qhint2">then back to the start ↩</span>';
-  return `<section class="qstrip t-${tier}" aria-label="Turn order, left to right">
-    <div class="qlabels"><span class="l1">Turn order${tier === 's' ? ' ' + arrow : ''}</span>${right}</div>
-    <ol class="qlist ${flipRing ? 'flip' : qAdvance ? 'adv' : ''}">${items}</ol>
+  return `<section class="t2-seats ${others.length > 6 ? 'many' : ''}" aria-label="Turn order">
+    <div class="t2-lbl"><span>${others.length === 1 ? '1 vs 1' : 'Up next'} <svg width="14" height="10" viewBox="0 0 16 10" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M1 5h13M10 1l4 4-4 4"/></svg></span>${revTag ? '<span class="t2-rev">⇄ Order reversed</span>' : ''}</div>
+    <ol class="t2-grid ${flipRing ? 'flip' : ''}">${tags}</ol>
   </section>`;
 }
-function renderPhoneTable({ prevScroll, seated, hand, myTurn, hint, R, small }) {
-  const top = G.top, cur = CVAR[G.color] || 'transparent', curU = G.order[G.turn], playing = G.status === 'playing';
-  const cw = small ? 84 : 96, dw = small ? 74 : 84;
-  let pill = '', note = '';
-  if (G.status === 'over') pill = `<span class="pill">${G.winner === G.me ? 'You win!' : esc(nameOf(G.winner)) + ' wins!'}</span>`;
-  else if (myTurn) pill = `<span class="pill mine">Your turn <span class="clock" id="turnClock">${clockText(turnLeft())}</span></span>`;
-  else if (seated) {
-    const place = upNextOrder().indexOf(G.me) + 1;
-    pill = `<span class="pill ${place === 1 ? 'soon' : ''}">${place === 1 ? 'You’re next' : 'You’re ' + ORD(place) + ' in line'}</span>`;
+function turnBoxText(myTurn, seated) {
+  const curU = G.order[G.turn], playing = G.status === 'playing', hand = G.hand || [];
+  const R = { discard: [G.top], color: G.color, pending: G.pending };
+  if (G.status === 'over') return { title: G.winner === G.me ? 'You win!' : nameOf(G.winner) + ' wins!', hint: '' };
+  if (myTurn) {
+    if (G.pending > 0) return { title: 'Stack or take ' + G.pending, hint: `Play a ${cv(G.top) === 'D' ? '+2 or +4' : '+4'} to pass it on, or take ${G.pending} cards.` };
+    if (G.drew) {
+      const ok = hand.length && canPlay(hand[hand.length - 1], R);
+      return ok ? { title: 'Play it or keep it', hint: 'You can only play the card you just drew.' } : { title: 'No match', hint: 'The card you drew doesn’t match. Keep it to end your turn.' };
+    }
+    return { title: 'Your turn', hint: 'Tap a raised card to play it, or draw.' };
   }
-  if (!myTurn && playing) note = G.pending > 0 ? `${nameOf(curU)} must stack or draw ${G.pending}` : !isOnline(curU) ? `${nameOf(curU)} seems to be offline` : '';
-  const line = myTurn ? hint.replace('tap the pile to draw', 'tap Draw').replace(/\.$/, '') : note;
+  if (!playing) return { title: '', hint: '' };
+  const n = G.order.length, step = G.dir === -1 ? -1 : 1;
+  let place = 0; for (let i = 1; i < n; i++) if (G.order[mod(G.turn + i * step, n)] === G.me) { place = i; break; }
+  const title = !seated ? nameOf(curU) + '’s turn' : place === 1 ? 'You’re next' : 'You’re ' + ORD(place) + ' in line';
+  let hint = G.pending > 0 ? `${nameOf(curU)} must stack or take ${G.pending}.` : G.practice ? `${nameOf(curU)} is thinking…` : `${nameOf(curU)} is playing.`;
+  if (!G.practice && !isOnline(curU)) hint = G.skipAt ? `${nameOf(curU)}’s signal dropped. We’ll hold the turn, then skip them.` : `${nameOf(curU)} seems to be offline.`;
+  return { title, hint };
+}
+function renderPhoneTable({ prevScroll, seated, hand, myTurn, R }) {
+  const top = G.top, cur = CVAR[G.color] || 'transparent', playing = G.status === 'playing';
+  const cw = window.innerHeight < 760 ? 88 : 100, dw = cw - 16;
   const fresh = lastTopV !== G.v;
+  const tb = turnBoxText(myTurn, seated);
+  const busy = pendingPlay && pendingPlay.v === G.v;
   $('#gMain').innerHTML = `
-    ${queueHTML(myTurn)}
-    <div class="center qcenter">
+    ${seatsHTML()}
+    <div class="center t2-mid">
       <div class="piles">
         <div class="pilecol">
           <button class="drawpile ${myTurn && !G.drew ? 'can' : ''}" id="drawPile" aria-label="Draw a card, ${G.deckCount} left" style="width:${dw + 6}px;height:${Math.round(dw * 1.52) + 6}px">${backHTML(dw, 'shadow')}${backHTML(dw)}</button>
@@ -1569,9 +1683,14 @@ function renderPhoneTable({ prevScroll, seated, hand, myTurn, hint, R, small }) 
         </div>
       </div>
       <p class="lastmove ${fresh ? 'new' : ''}" aria-live="polite">${esc(lastMoveText())}</p>
-      ${line ? `<p class="qhint ${myTurn ? 'mine' : ''}">${esc(line)}</p>` : ''}
     </div>
-    ${seated ? `<div class="handwrap q ${myTurn ? 'myturn' : ''}" id="handwrap">${myTurn && !G.practice ? `<div class="turnbar" aria-hidden="true"><i id="turnBar" style="width:${Math.round(100 * turnLeft() / IDLE_SKIP_S)}%"></i></div>` : ''}<div class="hbar" role="status">${pill}<div class="actions" id="actions"></div></div><button class="scrollbtn l" id="scrL" aria-label="Scroll hand left" hidden>‹</button><div class="hand" id="hand"></div><button class="scrollbtn r" id="scrR" aria-label="Scroll hand right" hidden>›</button></div>`
+    ${playing && tb.title ? `<div class="t2-turn ${myTurn ? 'mine' : ''}" id="turnBox" role="status">
+      <div class="t2-row"><b class="t2-title">${esc(tb.title)}</b>${myTurn ? `<span class="t2-clock" id="turnBusy" ${busy ? '' : 'hidden'}><i class="spin" aria-hidden="true"></i>Sending…</span><span class="t2-clock" id="turnClock" ${busy ? 'hidden' : ''}>${clockText(turnLeft())}</span>` : ''}</div>
+      ${tb.hint ? `<p class="t2-hint">${esc(tb.hint)}</p>` : ''}
+      ${myTurn && !G.practice ? `<div class="turnbar" aria-hidden="true"><i id="turnBar" style="width:${Math.round(100 * turnLeft() / IDLE_SKIP_S)}%"></i></div>` : ''}
+    </div>` : ''}
+    ${seated ? `<div class="handwrap q2 ${myTurn ? 'myturn' : ''}" id="handwrap"><button class="scrollbtn l" id="scrL" aria-label="Scroll hand left" hidden>‹</button><div class="hand" id="hand"></div><button class="scrollbtn r" id="scrR" aria-label="Scroll hand right" hidden>›</button></div>
+      <div class="t2-acts" id="actions"></div>`
       : watchPanelHTML()}
     ${G.status === 'over' && !G.admin ? overHTML() : ''}`;
   lastTopV = G.v; flipRing = false; qAdvance = false;
@@ -1683,7 +1802,7 @@ function wash(c, color) {
 }
 // a red ⊘ lands on the player who misses their turn, and they grey out for a moment
 function stampOn(u, fromC) {
-  const own = avEl(u), alt = u === G.me ? $('.hbar .pill') : null;
+  const own = avEl(u), alt = u === G.me ? $('#turnBox .t2-title') || $('.hbar .pill') : null;
   const tr = own ? own.getBoundingClientRect() : alt ? alt.getBoundingClientRect() : null; if (!tr) return;
   const t = own ? centerOf(tr) : { x: tr.right + 22, y: tr.top + tr.height / 2 };
   const el = fxLayer('<span class="fx-stamp"><svg width="20" height="20" viewBox="0 0 20 20" fill="none" stroke="#fff" stroke-width="2.6" stroke-linecap="round"><circle cx="10" cy="10" r="7"/><path d="M5 15L15 5"/></svg></span><span class="fx-skipped">Skipped</span>', t.x, t.y, 34, 34);
@@ -1790,24 +1909,30 @@ function renderHand(hand, myTurn, prevScroll, R) {
     idx = ok.concat(idx.filter((i) => !ok.includes(i)));
   }
   handOrder = idx;
-  const wide = isWide(), w = wide ? (window.innerHeight < 820 ? 74 : 88) : window.innerWidth < 370 || window.innerHeight < 760 ? 70 : 80;
+  const wide = isWide(), w = wide ? (window.innerHeight < 820 ? 74 : 88) : window.innerWidth < 370 || window.innerHeight < 760 ? 66 : window.innerHeight >= 800 ? 80 : 74;
+  if (pendingPlay && pendingPlay.v !== G.v) pendingPlay = null;
   el.innerHTML = idx.map((i, k) => {
     const c = hand[i]; let cls = '';
     const ok = myTurn && G.status === 'playing' && (!G.drew || i === hand.length - 1) && canPlay(c, R);
     if (myTurn && G.status === 'playing') cls = ok ? 'ok' : 'no';
     if (myTurn && G.drew && i === hand.length - 1) cls += ' fresh';
+    if (pendingPlay && pendingPlay.i === i) cls += ' sending';
     return `<div class="hcard ${cls}">${cardHTML(c, { w, tag: 'button', attrs: `data-i="${i}"`, aria: cardName(c) + (ok ? ', playable' : '') + (wide && k < 9 ? `, key ${k + 1}` : '') })}${k < 9 ? `<kbd>${k + 1}</kbd>` : ''}</div>`;
   }).join('');
   {
     const gap = wide ? 10 : 6, avail = el.clientWidth - (wide ? 40 : 32), n = idx.length;
-    // phones: up to 8 cards sit in a fan you can see all at once; more than that scroll sideways
-    const fan = !wide && n > 1 && n <= 8 && !G.admin;
-    const room = fan ? avail - 36 : avail; // the fan's outer cards lean out a little
-    let ov = gap; if (n > 1 && n * w + (n - 1) * gap > room) ov = Math.max(-w * (wide ? 0.6 : fan ? 0.62 : 0.4), (room - w) / (n - 1) - w);
-    if (fan) ov = Math.min(ov, -w * 0.22);
+    // phones: up to 14 cards sit in a fan you can see all at once; more than that scroll sideways.
+    // When cards overlap a lot, the number moves to the corner so every card can still be read.
+    const fan = !wide && n > 1 && n <= 14 && !G.admin;
+    const room = fan ? avail - 30 : avail; // the fan's outer cards lean out a little
+    let ov = gap; if (n > 1 && n * w + (n - 1) * gap > room) ov = Math.max(-w * (wide ? 0.6 : fan ? 0.78 : 0.4), (room - w) / (n - 1) - w);
+    if (fan) ov = Math.min(ov, -w * 0.4);
     el.style.setProperty('--ov', ov + 'px');
     el.classList.toggle('fan', fan);
-    if (fan) [...el.children].forEach((c, k) => { const d = k - (n - 1) / 2; c.style.setProperty('--rot', (d * Math.min(4, 20 / (n - 1))).toFixed(1) + 'deg'); c.style.setProperty('--arc', Math.round(d * d * 1.4) + 'px'); });
+    el.classList.toggle('dense', !wide && w + ov < w * 0.56);
+    el.classList.toggle('busy', !!pendingPlay);
+    const rot = n > 1 ? Math.min(4, 22 / (n - 1)) : 0;
+    if (fan) [...el.children].forEach((c, k) => { const d = k - (n - 1) / 2; c.style.setProperty('--rot', (d * rot).toFixed(1) + 'deg'); c.style.setProperty('--arc', Math.round(Math.abs(d) * rot * 0.9) + 'px'); });
     if (fan) prevScroll = 0;
   }
   el.style.scrollBehavior = 'auto'; el.scrollLeft = prevScroll; el.style.scrollBehavior = '';
@@ -1839,13 +1964,34 @@ function tryPlay(i, el) {
     $('#picker').hidden = false; $('#picker button[data-col]').focus(); return; }
   doPlay(i, null);
 }
-async function doPlay(i, col) { const r = await send('play', { i, color: col, called: armedCall }); if (r.ok) armedCall = false; }
+// The card you tap lifts with a spinner and the rest of your hand waits until the server answers.
+// No answer in 6 s (or a refusal): the card drops back and says so, so a lost tap is never silent.
+// (On a dead line the tap can still arrive later, so the message doesn't claim it failed.)
+let pendingPlay = null;
+async function doPlay(i, col) {
+  if (pendingPlay) return;
+  const local = practice && curCode === PRACTICE;
+  if (!local) { pendingPlay = { i, v: G.v, at: Date.now() }; markSending(); }
+  const r = await send('play', { i, color: col, called: armedCall }, true, 6000);
+  const was = pendingPlay; pendingPlay = null;
+  if (r.ok) { armedCall = false; return; }
+  if (was && G && G.v === was.v) { markSending(); bounceToast(r.net || !r.error ? 'No answer yet. If your card doesn’t land, tap it again.' : r.error); }
+  else if (r.error && !r.net) toast(r.error);
+}
+function markSending() {
+  const h = $('#hand'); if (!h) return;
+  h.classList.toggle('busy', !!pendingPlay);
+  $$('#hand .hcard').forEach((c) => { const b = c.querySelector('[data-i]'); c.classList.toggle('sending', !!pendingPlay && b && +b.dataset.i === pendingPlay.i); });
+  const bz = $('#turnBusy'), ck = $('#turnClock'); if (bz && ck && $('#turnBox.mine')) { bz.hidden = !pendingPlay; ck.hidden = !!pendingPlay; }
+}
+function bounceToast(msg) { toast('', 'bounce', `<svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M3 12a9 9 0 1 0 3-6.7"/><path d="M3 4v5h5"/></svg><span>${esc(msg)}</span>`); buzz && buzz(); }
 $('#picker').addEventListener('click', (e) => { const b = e.target.closest('button[data-col]'); if (b && pendingWild) { const p = pendingWild; pendingWild = null; $('#picker').hidden = true; doPlay(p.i, b.dataset.col); } });
 
 function renderActions() {
   const el = $('#actions'); if (!el || !G) return;
   if (G.status !== 'playing' || G.admin) { el.innerHTML = ''; return; }
   const meId = G.me, hand = G.hand || [], myTurn = G.order[G.turn] === meId, seated = G.order.includes(meId);
+  if (el.classList.contains('t2-acts')) { phoneActions(el, myTurn, hand, seated); return; }
   const b = [];
   if (myTurn && G.drew) b.push('<button class="btn" data-a="pass">Pass</button>');
   if (myTurn && hand.length === 2) b.push(`<button class="btn call ${armedCall ? 'armed' : ''}" data-a="arm" aria-pressed="${armedCall}">${armedCall ? 'Last card! ✓' : 'Last card!'}${isWide() ? ' (L)' : ''}</button>`);
@@ -1860,12 +2006,41 @@ function renderActions() {
     else send(a);
   };
 }
+// phones: one main button (Draw a card / Keep it / Take N cards) and Last card!, with Catch, late call and Skip above when they apply
+function phoneActions(el, myTurn, hand, seated) {
+  const extra = [];
+  if (G.unsafe === G.me) extra.push('<button class="btn call" data-a="late">Say Last card!</button>');
+  if (seated && G.unsafe && G.unsafe !== G.me) extra.push(`<button class="btn catch" data-a="catch">Catch ${esc(nameOf(G.unsafe))} · +2</button>`);
+  if (seated && !myTurn && turnLeft() === 0 && isOnline(G.order[G.turn]) && !G.practice) extra.push(`<button class="btn" data-a="skip">Skip ${esc(nameOf(G.order[G.turn]))}</button>`);
+  const take = myTurn && G.pending > 0, keep = myTurn && G.drew;
+  const main = take ? `Take ${G.pending} cards` : keep ? 'Keep it' : 'Draw a card';
+  const canCall = myTurn && hand.length === 2;
+  el.innerHTML = `${extra.length ? `<div class="t2-extra">${extra.join('')}</div>` : ''}
+    <button class="btn t2-main ${take ? 'take' : keep ? 'keep' : ''}" data-a="${keep ? 'pass' : 'draw'}" ${myTurn ? '' : 'disabled'}><i class="spin" aria-hidden="true"></i><span>${main}</span></button>
+    <button class="btn t2-call ${armedCall ? 'armed' : ''} ${canCall ? 'on' : ''}" data-a="arm" aria-pressed="${armedCall}" ${canCall ? '' : 'disabled'}>${armedCall ? 'Last card! ✓' : 'Last card!'}</button>`;
+  el.onclick = async (e) => {
+    const t = e.target.closest('button'); if (!t || t.disabled) return; const a = t.dataset.a;
+    if (a === 'arm') { toggleCall(); return; }
+    if (a === 'late') { send('lateCall'); return; }
+    if (a === 'draw' || a === 'pass') {
+      if (a === 'draw' && G.drew) return;
+      if (t.classList.contains('wait')) return;
+      const lbl = t.querySelector('span'), was = lbl.textContent;
+      const tm = setTimeout(() => { t.classList.add('wait'); lbl.textContent = a === 'pass' ? 'Keeping…' : 'Drawing…'; }, 250);
+      const r = await send(a); clearTimeout(tm);
+      if (!r.ok && t.isConnected) { t.classList.remove('wait'); lbl.textContent = was; }
+      return;
+    }
+    send(a);
+  };
+}
 function toggleCall() { if (!G) return; const myTurn = G.order[G.turn] === G.me; if (!myTurn || (G.hand || []).length !== 2) return; armedCall = !armedCall; renderActions(); if (armedCall) toast('Called! Now play your card.', 'call'); }
 setInterval(() => {
   if (view !== 'game' || !G || G.status !== 'playing') return;
   const c = $('#turnClock'); if (c) c.textContent = clockText(turnLeft());
   const tb = $('#turnBar'); if (tb) { const left = turnLeft(); tb.style.width = Math.round(100 * left / IDLE_SKIP_S) + '%'; tb.classList.toggle('low', left <= 10); }
-  const hadSkip = !!$('#actions [data-a="skip"]'), needSkip = G.order.includes(G.me) && G.order[G.turn] !== G.me && turnLeft() === 0;
+  const sk = $('#skipClock'); if (sk) sk.textContent = '0:' + String(skipLeft()).padStart(2, '0');
+  const hadSkip = !!$('#actions [data-a="skip"]'), needSkip = G.order.includes(G.me) && G.order[G.turn] !== G.me && turnLeft() === 0 && (isWide() || (isOnline(G.order[G.turn]) && !G.practice));
   if (hadSkip !== needSkip) renderActions();
 }, 1000);
 
@@ -2522,7 +2697,10 @@ window.addEventListener('resize', () => { const w = isWide(); if (w !== lastWide
 if (hashCode()) {
   show('invite');
   $('#inviteBody').innerHTML = `<a class="logo" href="/" style="flex-grow:0">Last <span>Card</span></a><div class="inv-hero"><p class="eyebrow">You’re invited</p><h1 style="letter-spacing:.14em">${esc(hashCode())}</h1><p class="note" id="invWait">Opening the table…</p></div>`;
+} else if (!pathSlug()) {
+  showHome(location.hash === '#you' ? 'you' : 'play'); // drawn from what this phone knows; buttons wait for the connection
 } else {
   $('#acctBtn').className = 'acct out'; $('#acctBtn').textContent = 'Sign in';
 }
+document.documentElement.classList.add('booted');
 })();

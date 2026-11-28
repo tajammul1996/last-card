@@ -53,6 +53,27 @@ function handoff(req, res, which) {
     return send(200, { ok: true, data: h.data });
   });
 }
+// The app's scripts are minified once at start-up and served with a version in the address (?v=BUILD).
+// A versioned address never changes, so phones keep it for a year and skip asking again on every open.
+let esbuild = null; try { esbuild = require('esbuild'); } catch (e) {}
+const ASSETS = new Map(); // '/app.js' -> { body, mtime }
+function asset(file) {
+  const full = path.join(PUBLIC, file);
+  let st; try { st = fs.statSync(full); } catch (e) { return null; }
+  const hit = ASSETS.get(file);
+  if (hit && hit.mtime === st.mtimeMs) return hit.body;
+  let body = fs.readFileSync(full);
+  if (esbuild && /\.js$/.test(file)) {
+    try { body = Buffer.from(esbuild.transformSync(body.toString('utf8'), { minify: true, target: 'es2019', legalComments: 'none' }).code); } catch (e) { console.error('minify failed for', file, e.message); }
+  }
+  ASSETS.set(file, { body, mtime: st.mtimeMs });
+  return body;
+}
+for (const f of ['/app.js', '/engine.js', '/move.js']) asset(f);
+// index.html with this build's version on every script address
+function indexHtml() {
+  return fs.readFileSync(path.join(PUBLIC, 'index.html'), 'utf8').replace(/__V__/g, BUILD);
+}
 const TYPES = { '.html': 'text/html; charset=utf-8', '.js': 'text/javascript; charset=utf-8', '.svg': 'image/svg+xml', '.json': 'application/json', '.webmanifest': 'application/manifest+json', '.png': 'image/png' };
 const server = http.createServer((req, res) => {
   const url = new URL(req.url, 'http://x');
@@ -64,6 +85,19 @@ const server = http.createServer((req, res) => {
   const file = url.pathname === '/' ? '/index.html' : url.pathname;
   const full = path.normalize(path.join(PUBLIC, file));
   if (!full.startsWith(PUBLIC)) { res.writeHead(403); return res.end(); }
+  if (file === '/index.html') {
+    let html; try { html = indexHtml(); } catch (e) { res.writeHead(500); return res.end(); }
+    res.writeHead(200, { 'content-type': TYPES['.html'], 'cache-control': 'no-cache' });
+    return res.end(html);
+  }
+  if (ASSETS.has(file)) {
+    const body = asset(file);
+    if (body) {
+      const fresh = url.searchParams.get('v') === BUILD;
+      res.writeHead(200, { 'content-type': TYPES['.js'], 'cache-control': fresh ? 'public, max-age=31536000, immutable' : 'no-cache' });
+      return res.end(body);
+    }
+  }
   fs.readFile(full, (err, data) => {
     if (err) { res.writeHead(404, { 'content-type': 'text/plain' }); return res.end('Not found'); }
     const extra = file === '/sw.js' ? { 'service-worker-allowed': '/' } : {};
@@ -78,8 +112,7 @@ const escAttr = (x) => String(x).replace(/[&"<>]/g, (c) => ({ '&': '&amp;', '"':
 async function servePersonal(req, res, url) {
   const slug = url.pathname.split('/')[2];
   const owner = await Accounts.findBySlug(slug).catch(() => null);
-  fs.readFile(path.join(PUBLIC, 'index.html'), 'utf8', (err, html) => {
-    if (err) { res.writeHead(500); return res.end(); }
+  Promise.resolve().then(indexHtml).then((html) => {
     const host = req.headers.host || PUBLIC_HOST || '';
     const title = owner ? `${owner.name}’s Last Card table` : 'Last Card';
     const desc = owner ? `Tap to sit down at ${owner.name}’s table. Free, no download.` : 'The card game for your group chat. Free, no download.';
@@ -89,7 +122,7 @@ async function servePersonal(req, res, url) {
     const out = html.replace(/<!-- og -->[\s\S]*?<!-- \/og -->/, '<!-- og -->' + tags + '<!-- /og -->').replace(/<title>[^<]*<\/title>/, `<title>${escAttr(title)}</title>`);
     res.writeHead(200, { 'content-type': 'text/html; charset=utf-8', 'cache-control': 'no-cache' });
     res.end(out);
-  });
+  }).catch(() => { res.writeHead(500); res.end(); });
 }
 const QRCode = require('qrcode');
 function serveQr(req, res, url) {
@@ -126,7 +159,8 @@ async function sendPush(acctKey, payload) {
       .catch((e) => { if (e.statusCode === 404 || e.statusCode === 410) Accounts.dropPush(acctKey, sub.endpoint).catch(() => {}); });
   }
 }
-const io = new Server(server, { pingInterval: 20_000, pingTimeout: 25_000, maxHttpBufferSize: 10_000 });
+// pings every 10 s so a phone that loses signal is noticed in about 20 s, not 45
+const io = new Server(server, { pingInterval: 10_000, pingTimeout: 10_000, maxHttpBufferSize: 10_000 });
 
 // ---------- state ----------
 /** code -> { code, created, lastActive, rev, names, chat, players: Map<id, player>, s } */
@@ -258,7 +292,8 @@ function viewFor(t, pid) {
     code: t.code, me: pid, host: s.host, status: s.status, settings: s.settings, round: s.round, v: s.v,
     players, gone, order: s.order, turn: s.turn, dir: s.dir, pending: s.pending || 0, drew: !!s.drew,
     color: s.color, top: s.discard[s.discard.length - 1] || null, pile: s.discard.length, deckCount: s.deck.length,
-    counts, hand: (s.hands && s.hands[pid]) || [], unsafe: s.unsafe || null, turnAt: s.turnAt || 0,
+    counts, hand: (s.hands && s.hands[pid]) || [], unsafe: s.unsafe || null, turnAt: s.turnAt || 0, skipAt: t.holdAt || 0,
+    missed: missedFor(t, pid),
     winner: s.winner || null, wins: s.wins || {}, log: (s.log || []).slice(-6), now: Date.now(),
     ready: s.status === 'over' && t.ready ? [...t.ready].filter((id) => t.players.has(id)) : [], dealAt: s.status === 'over' ? t.dealAt || 0 : 0,
     home: t.home ? { slug: Accounts.slugOf(t.home), name: t.homeName || '' } : null,
@@ -305,6 +340,7 @@ const roundStat = (t, k) => { if (t.rs) t.rs[k] = (t.rs[k] || 0) + 1; };
 
 function broadcast(t, save = true) {
   if (t.ready && t.ready.size) scheduleDeal(t);
+  scheduleHold(t);
   for (const p of t.players.values()) {
     for (const sid of p.sockets) io.to(sid).emit('state', viewFor(t, p.id));
   }
@@ -314,6 +350,45 @@ function broadcast(t, save = true) {
   }
   if (save) { markDirty(t); maybeAlert(t); trackRounds(t); }
 }
+// ---------- holding the turn of someone who lost signal ----------
+// When the player whose turn it is goes offline, their turn is held for at least HOLD_MS after they dropped,
+// then skipped for them (no one has to press Skip). Someone who has been gone a while is skipped OFF_SKIP_MS
+// into each turn. When they come back they're told they were skipped; their cards stay as they were.
+const HOLD_MS = Number(process.env.HOLD_MS || 30_000);
+const OFF_SKIP_MS = Number(process.env.OFF_SKIP_MS || 15_000);
+function skipAtFor(t) {
+  const s = t.s; if (s.status !== 'playing') return 0;
+  const p = t.players.get(s.order[s.turn]); if (!p || isOnline(p)) return 0;
+  const off = p.offAt || s.turnAt || Date.now();
+  return Math.max((s.turnAt || 0) + OFF_SKIP_MS, off + HOLD_MS);
+}
+function scheduleHold(t) {
+  const at = skipAtFor(t);
+  if (t.holdAt === at && (t.holdTimer || !at)) return;
+  clearTimeout(t.holdTimer); t.holdTimer = null; t.holdAt = at;
+  if (!at) return;
+  const tag = t.s.round + ':' + t.s.turnAt;
+  t.holdTimer = setTimeout(() => {
+    t.holdTimer = null;
+    if (tables.get(t.code) !== t) return;
+    const s = t.s, u = s.order[s.turn], p = t.players.get(u);
+    if (s.status !== 'playing' || s.round + ':' + s.turnAt !== tag || !p || isOnline(p)) return;
+    const took = s.pending || 0;
+    t.holdAt = 0;
+    if (act(t, (st) => E.applySkipIdle(st, u, 'offline'))) {
+      roundStat(t, 'idle_skips');
+      const since = p.offAt || Date.now();
+      const m = p.missed && p.missed.since === since ? p.missed : { since, skips: 0, took: 0 };
+      m.skips++; m.took += took; p.missed = m;
+    }
+  }, Math.max(0, at - Date.now()));
+}
+function missedFor(t, pid) {
+  const p = pid && t.players.get(pid), m = p && p.missed;
+  return m && m.back ? { away: m.back - m.since, skips: m.skips, took: m.took } : null;
+}
+function wentOffline(p) { if (p && p.sockets.size === 0) p.offAt = Date.now(); }
+
 // ---------- ready-up between rounds ----------
 // After a round everyone taps "I'm in". Once two are in, the next round deals itself READY_DEAL_MS later,
 // or almost at once when everyone online is in. Nobody waits on the host any more.
@@ -415,7 +490,7 @@ function detach(socket) {
   if (t) {
     const p = t.players.get(socket.data.pid);
     socket.leave(t.code);
-    if (p) { p.sockets.delete(socket.id); broadcast(t, false); }
+    if (p) { p.sockets.delete(socket.id); wentOffline(p); broadcast(t, false); }
   }
   socket.data.code = null; socket.data.pid = null;
 }
@@ -426,6 +501,8 @@ function attach(socket, t, p) {
   socket.data.pid = p.id;
   socket.join(t.code);
   p.sockets.add(socket.id);
+  if (p.missed && !p.missed.back) p.missed.back = Date.now();
+  p.offAt = null;
   remember(t, p);
   socket.emit('chatHistory', { code: t.code, list: t.chat || [] });
   broadcast(t);
@@ -1059,6 +1136,7 @@ io.on('connection', (socket) => {
     if (ok) roundStat(c.t, 'draws'); else if (c) track('action_refused', { action: 'draw', error: c.s.order[c.s.turn] !== c.me ? 'not_your_turn' : 'already_drew' });
     ack({ ok });
   });
+  on('seenMissed', (_, ack) => { const c = ctx(); if (c && c.p.missed) { c.p.missed = null; broadcast(c.t, false); } ack({ ok: true }); });
   on('pass', (_, ack) => { const c = ctx(); ack({ ok: !!c && act(c.t, (s) => E.applyPass(s, c.me)) }); });
   on('lateCall', (_, ack) => { const c = ctx(); const ok = !!c && act(c.t, (s) => E.applyLateCall(s, c.me, s.unsafeV)); if (ok) roundStat(c.t, 'calls'); ack({ ok }); });
   on('catch', (_, ack) => {
@@ -1107,7 +1185,7 @@ io.on('connection', (socket) => {
     const at = socket.data.asked && tables.get(socket.data.asked);
     if (at && at.requests) for (const [k, r] of at.requests) { r.sockets.delete(socket.id); if (!r.sockets.size) { at.requests.delete(k); broadcast(at, false); } }
     const c = ctx();
-    if (c) { c.p.sockets.delete(socket.id); broadcast(c.t, false); }
+    if (c) { c.p.sockets.delete(socket.id); wentOffline(c.p); broadcast(c.t, false); }
   });
 });
 

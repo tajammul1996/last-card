@@ -11,8 +11,10 @@
     return fetch(url, { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify(body), signal: ctl.signal })
       .then((r) => (r.ok ? r.json() : null)).finally(() => clearTimeout(t));
   };
+  // the same addresses index.html preloads, so all three are already downloading by now
+  const me = document.currentScript, V = me ? new URL(me.src).searchParams.get('v') : '';
   function boot() {
-    for (const src of ['/socket.io/socket.io.js', '/engine.js', '/app.js']) {
+    for (const src of ['/socket.io/socket.io.min.js', '/engine.js?v=' + V, '/app.js?v=' + V]) {
       const s = document.createElement('script'); s.src = src; s.async = false; document.body.appendChild(s);
     }
   }

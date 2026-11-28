@@ -1,8 +1,12 @@
-/* Last Card service worker: the app opens offline (practice works without the internet),
-   and your-turn alerts arrive while the app is closed. Pages and scripts are fetched fresh
-   when online, so a deploy shows up straight away; the cache is only the offline fallback. */
-const CACHE = 'lc-v2';
-const SHELL = ['/', '/move.js', '/app.js', '/engine.js', '/socket.io/socket.io.js', '/manifest.webmanifest', '/icons/icon-192.png', '/icons/icon-512.png', '/icon.svg'];
+/* Last Card service worker.
+   - Opening the app shows the saved copy at once and fetches the latest in the background,
+     so a return visit is instant even on a bad network. After a deploy the game shows a
+     "new version" bar (the server tells it), and the next open is the new version.
+   - Scripts with a version in their address (?v=…) never change, so they come from the cache.
+   - Offline, the saved app still opens and practice works.
+   - Your-turn alerts arrive while the app is closed. */
+const CACHE = 'lc-v3';
+const SHELL = ['/', '/socket.io/socket.io.min.js', '/manifest.webmanifest', '/icons/icon-192.png', '/icons/icon-512.png', '/icon.svg'];
 
 self.addEventListener('install', (e) => {
   e.waitUntil(caches.open(CACHE).then((c) => Promise.all(SHELL.map((u) => c.add(u).catch(() => {})))).then(() => self.skipWaiting()));
@@ -10,22 +14,48 @@ self.addEventListener('install', (e) => {
 self.addEventListener('activate', (e) => {
   e.waitUntil(caches.keys().then((ks) => Promise.all(ks.filter((k) => k !== CACHE).map((k) => caches.delete(k)))).then(() => self.clients.claim()));
 });
+
+// keep one copy per script: a new version replaces the old one
+async function putVersioned(c, req, res) {
+  const path = new URL(req.url).pathname;
+  for (const k of await c.keys()) if (new URL(k.url).pathname === path && k.url !== req.url) c.delete(k);
+  return c.put(req, res);
+}
+
 self.addEventListener('fetch', (e) => {
   const req = e.request;
   if (req.method !== 'GET') return;
   const url = new URL(req.url);
-  if (url.pathname.startsWith('/socket.io/') && url.search) return; // live connection, never cached
   if (/fonts\.(googleapis|gstatic)\.com$/.test(url.hostname)) {
     // fonts: cache first, they never change
     e.respondWith(caches.open(CACHE).then((c) => c.match(req).then((hit) => hit || fetch(req).then((r) => { c.put(req, r.clone()); return r; }))));
     return;
   }
   if (url.origin !== location.origin) return;
-  // the app itself: network first, cache as the offline fallback
+  if (url.pathname.startsWith('/socket.io/') && url.search) return; // live connection, never cached
+
+  // the app page (home, and personal /t/ links): saved copy now, fresh copy for next time
+  if (req.mode === 'navigate' && (url.pathname === '/' || /^\/t\/[^/]+\/?$/.test(url.pathname))) {
+    e.respondWith(caches.open(CACHE).then(async (c) => {
+      const hit = await c.match('/');
+      const net = fetch(url.pathname === '/' ? req : '/', { cache: 'no-cache' }).then((r) => { if (r.ok) c.put('/', r.clone()); return r; });
+      if (hit) { e.waitUntil(net.catch(() => {})); return hit; }
+      return net.catch(() => new Response('Offline', { status: 503 }));
+    }));
+    return;
+  }
+
+  // versioned scripts and the connection library: cache first
+  if (url.searchParams.has('v') || url.pathname === '/socket.io/socket.io.min.js') {
+    e.respondWith(caches.open(CACHE).then((c) => c.match(req).then((hit) => hit || fetch(req).then((r) => { if (r.ok) putVersioned(c, req, r.clone()); return r; }))));
+    return;
+  }
+
+  // everything else: network first, cache as the offline fallback
   e.respondWith(fetch(req).then((r) => {
-    if (r.ok) { const copy = r.clone(); caches.open(CACHE).then((c) => c.put(req.mode === 'navigate' ? '/' : req, copy)); }
+    if (r.ok) { const copy = r.clone(); caches.open(CACHE).then((c) => c.put(req, copy)); }
     return r;
-  }).catch(() => caches.match(req.mode === 'navigate' ? '/' : req).then((hit) => hit || caches.match('/'))));
+  }).catch(() => caches.match(req).then((hit) => hit || (req.mode === 'navigate' ? caches.match('/') : Response.error()))));
 });
 
 self.addEventListener('push', (e) => {

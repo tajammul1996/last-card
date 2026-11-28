@@ -138,11 +138,11 @@ function applyLateCall(s,uid,v){
   if(s.status!=='playing'||s.unsafe!==uid||s.unsafeV!==v) return false;
   s.unsafe=null;pushLog(s,T(uid)+' called Last card! just in time','call');return true;
 }
-function applySkipIdle(s,uid){
+function applySkipIdle(s,uid,why){
   if(s.status!=='playing'||s.order[s.turn]!==uid) return false;
   if(s.pending>0){drawCards(s,uid,s.pending);s.pending=0;}
   s.unsafe=null;
-  pushLog(s,T(uid)+' took too long and was skipped');advance(s,1);return true;
+  pushLog(s,T(uid)+(why==='offline'?' was offline and got skipped':' took too long and was skipped'));advance(s,1);return true;
 }
 function applyRemove(s,uid){
   const i=s.order.indexOf(uid);if(i<0) return false;

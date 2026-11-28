@@ -6,6 +6,7 @@
 <meta name="theme-color" content="#0f2a3f">
 <meta name="description" content="Last Card: a match-the-color card game you play with friends on your phones.">
 <title>Last Card</title>
+<script>window.LC_BOOT=Date.now();window.LC_V='__V__'</script>
 <!-- og --><meta property="og:title" content="Last Card"><meta property="og:description" content="The card game for your group chat. Free, no download."><meta property="og:image" content="https://saylastcard.com/og.png"><meta property="og:image:width" content="1200"><meta property="og:image:height" content="630"><meta property="og:type" content="website"><meta name="twitter:card" content="summary_large_image"><!-- /og -->
 <link rel="icon" href="/icon.svg" type="image/svg+xml">
 <link rel="manifest" href="/manifest.webmanifest">
@@ -16,7 +17,10 @@
 <meta name="apple-mobile-web-app-title" content="Last Card">
 <link rel="preconnect" href="https://fonts.googleapis.com">
 <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
-<link href="https://fonts.googleapis.com/css2?family=Bricolage+Grotesque:opsz,wght@12..96,600;12..96,800&family=Figtree:wght@400;500;600;700;800&display=swap" rel="stylesheet">
+<link href="https://fonts.googleapis.com/css2?family=Bricolage+Grotesque:opsz,wght@12..96,800&family=Figtree:wght@400;600;700;800&display=swap" rel="stylesheet">
+<link rel="preload" as="script" href="/socket.io/socket.io.min.js">
+<link rel="preload" as="script" href="/engine.js?v=__V__">
+<link rel="preload" as="script" href="/app.js?v=__V__">
 <style>
 :root{
   /* Layout: phone first. Screens are single columns with a sticky action bar; at 1024px+ home and the
@@ -481,7 +485,6 @@ body.in-game .toast{font-size:13px;padding:7px 12px;max-width:340px}
 .toast.win{background:var(--gold);color:var(--gold-ink)}
 .toast.chat{background:var(--panel);color:var(--ink);border:1px solid var(--line);text-align:left}
 .toast.chat b{color:var(--gold)}
-#conn{position:fixed;left:50%;bottom:calc(16px + env(safe-area-inset-bottom));transform:translateX(-50%);background:var(--ink);color:#14212c;padding:8px 14px;border-radius:99px;font-weight:700;font-size:13px;z-index:70}
 #updateBar{position:fixed;left:12px;right:12px;top:12px;z-index:70;background:var(--gold);color:var(--gold-ink);border-radius:14px;padding:10px 12px;display:flex;align-items:center;gap:10px;font-weight:700;max-width:536px;margin:0 auto}
 #updateBar span{flex:1;font-size:14px}
 #updateBar .btn{min-height:36px;background:var(--gold-ink);color:var(--gold);border:0}
@@ -870,9 +873,116 @@ body.in-game .toast{font-size:13px;padding:7px 12px;max-width:340px}
 .pod .dw{display:none}
 @media (min-width:1024px){.pod .dw{display:block;font-family:var(--display);font-weight:800;font-size:30px}.pod .rkn{display:block!important;font-family:var(--display);font-weight:800;font-size:36px;width:40px}}
 .pod .rkn{display:none}
+
+/* ---------- cleaned-up table (phones) + loading states ---------- */
+@keyframes lcspin{to{transform:rotate(360deg)}}
+.spin{display:inline-block;flex:none;width:14px;height:14px;box-sizing:border-box;border-radius:50%;border:2px solid currentColor;border-right-color:transparent;animation:lcspin .8s linear infinite}
+@media (prefers-reduced-motion:reduce){.spin{animation-duration:2.4s}}
+@keyframes lcshim{0%{background-position:-240px 0}100%{background-position:240px 0}}
+.sk{display:block;border-radius:8px;background:linear-gradient(90deg,rgba(245,239,227,.07) 0,rgba(245,239,227,.16) 50%,rgba(245,239,227,.07) 100%);background-size:480px 100%;animation:lcshim 1.3s linear infinite}
+@media (prefers-reduced-motion:reduce){.sk{animation:none}}
+/* flat cards: one colour, one big number; the corner number shows when cards overlap a lot */
+.card.flat .mid{font-size:calc(var(--w)*.46)}
+.card.flat .mid.two{font-size:calc(var(--w)*.36)}
+.card.flat .corner.tl{display:none;top:6%;left:9%;font-size:calc(var(--w)*.3);text-shadow:none}
+.card.wild .face{background:var(--wild)}
+.card.wild .mid,.card.wild .corner{color:var(--gold);-webkit-text-stroke:0}
+.hand.dense .card.flat .mid{display:none}
+.hand.dense .card.flat .corner.tl{display:block}
+/* name tags in play order */
+.t2-seats{flex:none;margin:4px 12px 0;display:flex;flex-direction:column;gap:6px}
+.t2-lbl{display:flex;align-items:center;justify-content:space-between;font-size:11px;font-weight:800;letter-spacing:.12em;text-transform:uppercase;color:var(--muted)}
+.t2-lbl>span:first-child{display:inline-flex;align-items:center;gap:6px}
+.t2-rev{color:#ffd97a;letter-spacing:.02em;text-transform:none;font-size:12px;animation:pop .32s ease-out}
+.t2-grid{list-style:none;margin:0;padding:0;display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:8px}
+.t2-grid.flip{animation:qflip .45s ease-out}
+.t2-tag{display:flex;align-items:center;gap:12px;min-height:52px;padding:6px 8px;box-sizing:border-box;min-width:0;border-radius:14px;background:#122f45;border:1px solid rgba(245,239,227,.08);transition:background .25s,border-color .25s}
+.t2-tag.cur{background:rgba(255,201,74,.12);border-color:rgba(255,201,74,.6)}
+.t2-tag .av{width:32px;height:32px;font-size:14px}
+.t2-tag .qct{top:-6px;right:-8px;min-width:18px;height:18px;font-size:11px;padding:0 4px}
+.t2-tag.off .av{opacity:.5}
+.t2-who{display:flex;flex-direction:column;min-width:0}
+.t2-who b{font-size:14px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.t2-sub{font-size:12px;font-weight:700;color:var(--muted);white-space:nowrap;overflow:hidden;text-overflow:ellipsis;font-variant-numeric:tabular-nums}
+.t2-sub.now{color:var(--gold)}.t2-sub.warn{color:#ffd97a}
+.t2-seats.many .t2-tag{min-height:44px;padding:4px 6px;gap:6px}.t2-seats.many .t2-tag .av{width:28px;height:28px;font-size:12px}
+/* piles */
+.t2-mid{flex:1 1 auto;min-height:0;gap:8px;padding:6px 12px}
+.t2-mid .piles{align-items:flex-start;gap:24px}
+.t2-mid .discard{padding:6px;border-radius:18px}
+.t2-mid .drawpile{margin-top:6px}
+/* one turn box */
+.t2-turn{flex:none;margin:0 12px;padding:10px 14px;border-radius:16px;background:rgba(245,239,227,.07);display:flex;flex-direction:column;gap:4px}
+.t2-turn.mine{background:rgba(255,201,74,.14)}
+.t2-row{display:flex;align-items:center;justify-content:space-between;gap:10px}
+.t2-title{font-family:var(--display);font-weight:800;font-size:19px;color:var(--soft);line-height:1.15}
+.t2-turn.mine .t2-title,.t2-turn.mine .t2-clock{color:var(--gold)}
+.t2-clock{font-weight:800;font-size:15px;font-variant-numeric:tabular-nums;display:inline-flex;align-items:center;gap:8px;white-space:nowrap}
+.t2-clock[hidden]{display:none}
+.t2-hint{margin:0;font-size:14px;color:var(--soft);line-height:1.35}
+.t2-turn .turnbar{margin:4px 0 0;height:5px}
+/* your hand */
+.handwrap.q2{background:transparent;border-top:0;padding:0;box-shadow:none;flex:none}
+.handwrap.q2 .hand{padding:30px 6px 16px}
+.handwrap.q2::before,.handwrap.q2::after{top:30px}
+.handwrap.q2 .hcard{position:relative}
+.handwrap.q2 .hcard.no .card{filter:brightness(.55) saturate(.6)}
+.handwrap.q2 .hcard.ok .card{box-shadow:0 0 0 3px var(--gold),0 8px 18px rgba(0,0,0,.35)}
+.handwrap.q2 .hcard.fresh .card::before{content:none}
+.handwrap.q2 .hcard.fresh::before{content:"Just drawn";position:absolute;z-index:2;bottom:-6px;left:50%;transform:translateX(-50%);padding:2px 8px;border-radius:999px;background:var(--gold);color:var(--gold-ink);font-size:11px;font-weight:800;white-space:nowrap}
+.hand.busy{pointer-events:none}
+.hand.busy .hcard:not(.sending) .card{filter:brightness(.5) saturate(.5)}
+.hand.busy .hcard.sending .card{transform:translateY(-34px);opacity:.92;box-shadow:0 0 0 3px var(--gold),0 12px 22px rgba(0,0,0,.4)}
+.hand .hcard.sending::after{content:"";position:absolute;z-index:3;top:-46px;right:-6px;width:26px;height:26px;box-sizing:border-box;border-radius:50%;border:2px solid var(--gold);background:var(--felt) radial-gradient(circle,transparent 5px,transparent 5px);box-shadow:inset 0 0 0 4px var(--felt)}
+.hand .hcard.sending::before{content:"";position:absolute;z-index:4;top:-39px;right:1px;width:12px;height:12px;box-sizing:border-box;border-radius:50%;border:2px solid var(--gold);border-right-color:transparent;animation:lcspin .8s linear infinite}
+/* two buttons under the hand */
+.t2-acts{flex:none;display:grid;grid-template-columns:1fr 1fr;gap:10px;padding:6px 12px calc(14px + env(safe-area-inset-bottom))}
+.t2-extra{grid-column:1/-1;display:flex;gap:8px}
+.t2-extra .btn{flex:1;min-height:48px;font-size:15px}
+.t2-acts .t2-main,.t2-acts .t2-call{min-height:52px;border-radius:14px;font-size:16px;font-weight:800;padding:0 8px}
+.t2-acts .t2-main{background:transparent;border:1px solid rgba(245,239,227,.16);color:var(--ink)}
+.t2-acts .t2-main[disabled]{opacity:.45}
+.t2-acts .t2-main.take{border:2px solid #ff8a80;color:#ffb3ab}
+.t2-acts .t2-main.keep{background:var(--ink);color:#0f2a3f;border-color:transparent}
+.t2-main .spin{display:none}.t2-main.wait .spin{display:inline-block}
+.t2-acts .t2-call{background:transparent;border:2px dashed rgba(255,201,74,.4);color:rgba(255,201,74,.6)}
+.t2-acts .t2-call[disabled]{opacity:1}
+.t2-acts .t2-call.on{border-style:solid;border-color:var(--gold);color:var(--gold)}
+.t2-acts .t2-call.armed{background:var(--gold);color:var(--gold-ink)}
+/* connection bar: top of the screen, never over your cards */
+#conn{position:fixed;left:12px;right:12px;top:calc(8px + env(safe-area-inset-top));z-index:70;display:flex;align-items:center;gap:10px;min-height:44px;max-width:520px;margin:0 auto;padding:4px 6px 4px 14px;box-sizing:border-box;border-radius:14px;font-weight:800;font-size:14px;box-shadow:0 8px 20px rgba(0,0,0,.35);animation:drop .25s ease-out}
+#conn[hidden]{display:none}
+#conn span{flex:1}
+#conn.cn-weak,#conn.cn-slow{background:#3a3320;color:#ffd97a}
+#conn.cn-off{background:#3a2a2e;color:#ffb3ab}
+#conn.cn-back{background:#173a2c;color:#8fe0b5}
+#conn button{min-height:36px;padding:0 14px;border-radius:10px;border:1px solid currentColor;background:transparent;color:inherit;font:800 14px var(--body)}
+.toast.bounce{display:flex;align-items:center;gap:10px;background:#3a2a2e;color:#ffd1cc;border:1px solid rgba(255,138,128,.5);text-align:left;font-weight:700}
+.ms-ic{width:52px;height:52px;border-radius:16px;background:rgba(255,201,74,.14);color:var(--gold);display:grid;place-items:center}
+.ms-ok{display:flex;align-items:center;gap:10px;padding:12px 14px;border-radius:14px;background:rgba(61,220,132,.1);color:#8fe0b5;font-size:15px;font-weight:700}
+.sk-row{display:flex;align-items:center;gap:12px;padding:0 14px;border-radius:16px;background:rgba(245,239,227,.05);list-style:none;margin-bottom:8px}
+.sk-wrap{display:flex;flex-direction:column;gap:12px}
+.btn.is-busy{cursor:progress}
+.btn.is-failed{border:2px solid #ff8a80 !important;background:rgba(255,138,128,.08) !important;color:#ffb3ab !important}
+.mt-status.wait i{width:10px;height:10px;background:none;border:2px solid currentColor;border-right-color:transparent;box-sizing:border-box;animation:lcspin .8s linear infinite}
+/* before the app's code arrives: the outline of Home, drawn by the page itself */
+#bootSk{display:none}
+html:not(.booted) #bootSk{display:flex;flex-direction:column;gap:16px;max-width:520px;margin:0 auto;padding:0 20px 24px;min-height:100vh;box-sizing:border-box}
+html:not(.booted) #home,html:not(.booted) #tabbar{display:none}
+#bootSk .bs-top{display:flex;align-items:center;justify-content:space-between;min-height:64px}
+#bootSk .bs-card{display:flex;flex-direction:column;gap:12px;padding:18px;border-radius:22px;background:#122f45;border:1px solid var(--line-2)}
+#bootSk .bs-slow{margin:auto 0 0;display:flex;align-items:center;justify-content:center;gap:10px;font-size:14px;color:var(--soft);text-align:center;opacity:0;animation:bsShow .3s 3s forwards}
+@keyframes bsShow{to{opacity:1}}
 </style>
 </head>
 <body>
+<div id="bootSk" aria-busy="true" aria-label="Loading Last Card">
+  <div class="bs-top"><span class="logo" style="flex-grow:0">Last <span>Card</span></span><span class="sk" style="width:36px;height:36px;border-radius:999px"></span></div>
+  <span class="sk" style="width:230px;height:30px;border-radius:10px"></span>
+  <div class="bs-card"><span class="sk" style="width:110px;height:20px"></span><span class="sk" style="height:60px;border-radius:18px"></span><span class="sk" style="height:52px;border-radius:16px"></span><span class="sk" style="width:220px;height:14px;align-self:center"></span></div>
+  <div class="bs-card" style="background:rgba(245,239,227,.05)"><span class="sk" style="width:140px;height:12px"></span><span class="sk" style="height:50px;border-radius:14px"></span></div>
+  <p class="bs-slow" role="status"><i class="spin" aria-hidden="true" style="color:var(--gold)"></i>Slow network. The first visit takes a bit longer.</p>
+</div>
 
 <!-- ============ HOME ============ -->
 <div id="home" class="screen">
@@ -908,7 +1018,7 @@ body.in-game .toast{font-size:13px;padding:7px 12px;max-width:340px}
           </div>
           <p class="mt-linkline" id="myLink"></p>
           <p class="err" id="homeErr" role="alert"></p>
-          <p class="note" id="homeNote">Connecting to the game server…</p>
+          <p class="note" id="homeNote"></p>
         </section>
         <div id="lastGameBox"></div>
         <div class="tiles2">
@@ -916,7 +1026,7 @@ body.in-game .toast{font-size:13px;padding:7px 12px;max-width:340px}
           <button class="tile2" id="practiceRow" type="button"><svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="#ffc94a" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="4" y="8" width="16" height="12" rx="3"/><path d="M12 4v4M9 13h.01M15 13h.01"/></svg><span>Practice</span></button>
         </div>
         <section class="install-box" id="installBox" aria-labelledby="instT" hidden>
-          <img src="/icons/icon-192.png" alt="" width="44" height="44">
+          <img src="/icons/icon-192.png" alt="" width="44" height="44" loading="lazy">
           <span class="it"><b id="instT">Get the app</b><span>Full screen, on your home screen, opens in a tap.</span></span>
           <button class="btn light sm" id="installBtn" type="button">Install</button>
           <button class="install-x" id="installX" type="button" aria-label="Not now"><svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="3" stroke-linecap="round" aria-hidden="true"><path d="M6 6l12 12M18 6L6 18"/></svg></button>
@@ -1203,9 +1313,9 @@ body.in-game .toast{font-size:13px;padding:7px 12px;max-width:340px}
 </div>
 
 <div id="toasts" aria-live="polite"></div>
-<div id="conn" hidden>Reconnecting…</div>
+<div id="conn" role="status" aria-live="polite" hidden></div>
 <div id="updateBar" hidden><span>A new version of the game is ready.</span><button class="btn sm" id="reloadBtn">Refresh</button></div>
 
-<script src="/move.js"></script>
+<script src="/move.js?v=__V__"></script>
 </body>
 </html>
