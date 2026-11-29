@@ -2380,6 +2380,7 @@ function showAdmin() {
   show('admin'); setHash('admin');
   if (admData) renderAdmin(); else admSkeleton();
   admPoll();
+  if (admTab === 'players' || window.matchMedia('(min-width:1024px)').matches) loadNewPlayers();
 }
 // before the first numbers arrive: grey blocks in the shape of each section, so nothing jumps
 function admSkeleton() {
@@ -2447,7 +2448,7 @@ function renderAdmin() {
       return `<div class="${isToday ? 'today' : ''}"><b>${n}</b><i style="height:${Math.round((n / max) * 80)}%"></i><small>${lab}</small></div>`;
     }).join('');
     $('#admUsage').innerHTML = `<table class="adm-use"><thead><tr><th scope="col"><span class="sr">Metric</span></th><th scope="col">Today</th><th scope="col">7 days</th><th scope="col">All time</th></tr></thead><tbody>
-      ${row('Rounds finished', S.rounds)}${row('Rounds dealt', S.deals)}${row('Active players', S.active, Math.max(S.players, S.active.week))}${row('New players', S.signups)}${row('Practice games', S.practice)}
+      ${row('Rounds finished', S.rounds)}${row('Rounds dealt', S.deals)}${row('Active players', S.active, Math.max(S.players, S.active.week))}${row('New players <button class="linkbtn" data-tab-go="players">See who</button>', S.signups)}${row('Practice games', S.practice)}
       </tbody></table>
       <p class="note" style="margin:14px 0 0">Rounds finished, last 7 days</p>
       <div class="adm-bars" role="img" aria-label="Rounds finished per day: ${S.rounds.per.join(', ')}">${bars}</div>`;
@@ -2604,12 +2605,42 @@ $('#toasts').addEventListener('click', (e) => {
   admSetTab('inbox'); loadAdmFb().then(() => openAdmThread(id));
 });
 function admSetTab(tab) {
+  if (tab === 'players' && admTab !== 'players') loadNewPlayers();
   admTab = tab;
   $$('.adm-tabs [data-tab]').forEach((b) => b.setAttribute('aria-selected', String(b.dataset.tab === tab)));
   $$('#admin .adm-sec').forEach((s) => s.classList.toggle('on', s.dataset.sec === tab));
 }
+// ---------- admin: everyone who made an account in the last 7, 14 or 30 days ----------
+let admDays = 7, admPSeq = 0;
+async function loadNewPlayers() {
+  const seq = ++admPSeq, list = $('#admPlayers');
+  $$('.adm-pdays [data-days]').forEach((b) => b.setAttribute('aria-pressed', String(Number(b.dataset.days) === admDays)));
+  if (!list.dataset.days || Number(list.dataset.days) !== admDays) { list.innerHTML = SK.rows(6, 56); $('#admPSum').innerHTML = ''; $('#admPN').textContent = ''; }
+  const r = await send('adminNewPlayers', { days: admDays }, true);
+  if (seq !== admPSeq) return;
+  if (!r.ok) { list.innerHTML = `<p class="adm-empty">${esc(r.error || 'Couldn’t load new players.')} <button class="linkbtn" id="admPRetry">Try again</button></p>`; $('#admPRetry').onclick = loadNewPlayers; return; }
+  list.dataset.days = r.days;
+  const L = r.list, played = L.filter((x) => x.games > 0).length, back = L.filter((x) => x.activeDays > 1).length, kept = L.filter((x) => x.protect !== 'none').length;
+  $('#admPN').textContent = `joined in the last ${r.days} days`;
+  const box = (n, l) => `<div><b>${n}</b><span>${l}</span></div>`;
+  $('#admPSum').innerHTML = box(L.length, 'joined') + box(played, 'played a game') + box(back, 'came back another day') + box(kept, 'added email or PIN');
+  if (!L.length) { list.innerHTML = `<p class="adm-empty">No new players in the last ${r.days} days.</p>`; return; }
+  const dayOf = (t) => new Date(t).toDateString();
+  const today = dayOf(r.now), yest = dayOf(r.now - 864e5);
+  const dayLabel = (t) => (dayOf(t) === today ? 'Today' : dayOf(t) === yest ? 'Yesterday' : new Date(t).toLocaleDateString(undefined, { weekday: 'short', day: 'numeric', month: 'short' }));
+  const time = (t) => new Date(t).toLocaleTimeString(undefined, { hour: 'numeric', minute: '2-digit' });
+  const groups = [];
+  for (const x of L) { const k = x.joined ? dayLabel(x.joined) : 'Unknown day'; const g = groups[groups.length - 1]; if (g && g.k === k) g.rows.push(x); else groups.push({ k, rows: [x] }); }
+  list.innerHTML = groups.map((g) => `<h3>${esc(g.k)} · ${g.rows.length}</h3><ul>${g.rows.map((x) => {
+    const bits = [x.joined ? 'Joined ' + time(x.joined) : '', x.games ? `${x.games} game${x.games === 1 ? '' : 's'}${x.wins ? ' · ' + x.wins + ' win' + (x.wins === 1 ? '' : 's') : ''}` : 'No games yet', x.lastGame ? 'last game ' + ago(r.now - x.lastGame) + ' ago' : '', x.activeDays > 1 ? `on ${x.activeDays} days` : ''].filter(Boolean).join(' · ');
+    const chip = x.protect === 'email' ? `<span class="pc email" title="${esc(x.email || '')}">Email</span>` : x.protect === 'pin' ? '<span class="pc">PIN</span>' : '<span class="pc none">No email</span>';
+    return `<li>${avatarFor(x.name.toLowerCase(), x.name, { size: 'sm' })}<span class="pt"><b>${esc(x.name)}</b><span>${bits}</span></span>${chip}</li>`;
+  }).join('')}</ul>`).join('');
+}
+$('.adm-pdays').addEventListener('click', (e) => { const b = e.target.closest('[data-days]'); if (!b) return; admDays = Number(b.dataset.days); loadNewPlayers(); });
 $('.adm-tabs').addEventListener('click', (e) => { const b = e.target.closest('[data-tab]'); if (b) admSetTab(b.dataset.tab); });
 $('#admTables').addEventListener('click', (e) => { const b = e.target.closest('[data-watch]'); if (b) adminWatch(b.dataset.watch, b); });
+$('#admUsage').addEventListener('click', (e) => { const b = e.target.closest('[data-tab-go]'); if (b) admSetTab(b.dataset.tabGo); });
 $('#admBack').onclick = () => showHome();
 $('#adminBtn').onclick = () => showAdmin();
 $('#gAdmBack').onclick = () => showAdmin();

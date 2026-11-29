@@ -646,8 +646,8 @@ body.in-game .toast{font-size:13px;padding:7px 12px;max-width:340px}
 .adm-card.hot{background:var(--gold-wash);border-color:var(--gold-edge)}
 .adm-card b{font-family:var(--display);font-weight:800;font-size:28px;line-height:1}
 .adm-card span{font-size:13px;font-weight:700}.adm-card small{font-size:12px;color:var(--muted)}
-.adm-tabs{display:grid;grid-template-columns:repeat(4,minmax(0,1fr));padding:4px;border-radius:14px;background:var(--deep)}
-.adm-tabs button{height:40px;border:0;border-radius:10px;background:transparent;color:var(--soft);font:700 14px var(--body)}
+.adm-tabs{display:grid;grid-template-columns:repeat(5,minmax(0,1fr));padding:4px;border-radius:14px;background:var(--deep)}
+.adm-tabs button{height:40px;border:0;border-radius:10px;background:transparent;color:var(--soft);font:700 13px var(--body);padding:0 2px;white-space:nowrap}
 .adm-tabs button[aria-selected="true"]{background:var(--ink);color:var(--felt);font-weight:800}
 .adm-body{display:flex;flex-direction:column;gap:16px}
 .adm-sec{display:none}.adm-sec.on{display:flex;flex-direction:column;gap:10px}
@@ -706,6 +706,7 @@ body.in-game .toast{font-size:13px;padding:7px 12px;max-width:340px}
   .adm-body>[data-sec=tables]{flex:999 1 640px;min-width:0}.adm-side{flex:1 1 340px}
   .adm-sec{display:flex;flex-direction:column;gap:10px}
   .adm-chat{max-height:420px;overflow:auto}
+  .adm-plist{max-height:560px;overflow:auto}
 }
 .idlewarn{position:fixed;left:12px;right:12px;top:70px;z-index:45;display:flex;flex-direction:column;gap:12px;padding:16px;border-radius:20px;background:var(--ink);color:#14212c;box-shadow:0 12px 30px rgba(0,0,0,.4);max-width:440px;margin:0 auto}
 .idlewarn[hidden]{display:none}
@@ -1193,6 +1194,24 @@ html:not(.booted) #home,html:not(.booted) #tabbar{display:none}
 .codebox.ok span{border-color:rgba(143,224,181,.6)}
 .code-ghost{position:absolute;inset:0;width:100%;opacity:0;font-size:16px;caret-color:transparent;border:0;background:transparent;color:transparent}
 #joinSheet .pk-keep{background:transparent;border:0;color:var(--muted);min-height:44px;font-weight:800}
+
+/* admin: new players */
+.adm-pdays{grid-template-columns:repeat(3,1fr);margin:4px 0 12px}
+.adm-psum{display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:8px;margin-bottom:14px}
+.adm-psum div{display:flex;flex-direction:column;gap:2px;padding:10px;border-radius:12px;background:rgba(245,239,227,.05)}
+.adm-psum b{font:800 22px var(--display)}
+.adm-psum span{font-size:12px;color:var(--muted);line-height:1.25}
+.adm-plist h3{margin:14px 0 6px;font:800 12px var(--body);letter-spacing:.1em;text-transform:uppercase;color:var(--muted)}
+.adm-plist h3:first-child{margin-top:0}
+.adm-plist ul{list-style:none;margin:0;padding:0;display:flex;flex-direction:column;gap:6px}
+.adm-plist li{display:flex;align-items:center;gap:10px;padding:10px 12px;border-radius:12px;background:rgba(245,239,227,.04)}
+.adm-plist .pt{flex:1;min-width:0;display:flex;flex-direction:column;gap:2px}
+.adm-plist .pt b{font-size:15px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.adm-plist .pt span{font-size:13px;color:var(--muted)}
+.adm-plist .pc{font-size:12px;font-weight:800;padding:4px 9px;border-radius:999px;white-space:nowrap;background:rgba(245,239,227,.08);color:var(--soft)}
+.adm-plist .pc.email{background:rgba(61,220,132,.12);color:#8fe0b5}
+.adm-plist .pc.none{background:rgba(255,138,61,.12);color:#ffb27f}
+@media (max-width:420px){.adm-psum{grid-template-columns:repeat(2,minmax(0,1fr))}}
 </style>
 </head>
 <body>
@@ -1296,12 +1315,18 @@ html:not(.booted) #home,html:not(.booted) #tabbar{display:none}
     </div>
     <section aria-label="Right now"><h2 class="adm-h">Right now</h2><div class="adm-cards" id="admCards"></div></section>
     <div class="adm-tabs" role="tablist" aria-label="Admin sections">
-      <button role="tab" data-tab="tables" aria-selected="true">Tables</button><button role="tab" data-tab="inbox" aria-selected="false">Inbox<span class="tabn" id="admTabN" hidden></span></button><button role="tab" data-tab="chat" aria-selected="false">Chat</button><button role="tab" data-tab="usage" aria-selected="false">Usage</button>
+      <button role="tab" data-tab="tables" aria-selected="true">Tables</button><button role="tab" data-tab="inbox" aria-selected="false">Inbox<span class="tabn" id="admTabN" hidden></span></button><button role="tab" data-tab="players" aria-selected="false">Players</button><button role="tab" data-tab="chat" aria-selected="false">Chat</button><button role="tab" data-tab="usage" aria-selected="false">Usage</button>
     </div>
     <div class="adm-body">
       <section class="adm-sec on" data-sec="tables" aria-labelledby="admTT"><div class="adm-sh"><h2 id="admTT">Tables</h2><span class="note" id="admTN"></span></div><div id="admTables"></div></section>
       <aside class="adm-side">
         <section class="adm-sec adm-box" data-sec="inbox" aria-labelledby="admIT"><div class="adm-sh"><h2 id="admIT">Inbox</h2><span class="note" id="admIN"></span></div><div class="pills adm-ifilt" id="admIFilt" role="group" aria-label="Show"></div><div id="admInbox" class="adm-inbox"></div></section>
+        <section class="adm-sec adm-box" data-sec="players" aria-labelledby="admPT">
+          <div class="adm-sh"><h2 id="admPT">New players</h2><span class="note" id="admPN"></span></div>
+          <div class="seg adm-pdays" role="group" aria-label="Joined in the last"><button type="button" data-days="7" aria-pressed="true">7 days</button><button type="button" data-days="14" aria-pressed="false">14 days</button><button type="button" data-days="30" aria-pressed="false">30 days</button></div>
+          <div class="adm-psum" id="admPSum"></div>
+          <div id="admPlayers" class="adm-plist"></div>
+        </section>
         <section class="adm-sec adm-box" data-sec="chat" aria-labelledby="admCT"><div class="adm-sh"><h2 id="admCT">Chat</h2><span class="note">every table, last 14 days</span></div><ul class="adm-chat" id="admChat"></ul></section>
         <section class="adm-sec adm-box" data-sec="usage" aria-labelledby="admUT"><h2 id="admUT">Usage</h2><div id="admUsage"></div></section>
         <section class="adm-sec adm-box" data-sec="usage" aria-labelledby="admTopT"><h2 id="admTopT">Top this week</h2><ol class="adm-top" id="admTop"></ol></section>

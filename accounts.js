@@ -224,6 +224,7 @@ async function login(rawName, pin, mode) {
     const key = keyOf(name);
     const fresh = { name, created: Date.now() };
     if (!(await set(K.acct(key), fresh, { nx: true }))) return { ok: false, taken: true, error: `@${name} is taken. Pick another.`, suggestions: await suggestNames(name) };
+    noteJoined(key, fresh.created);
     return newSession(key, fresh, true);
   }
   if (!NAME_RE.test(name)) return { ok: false, error: NAME_ERR };
@@ -241,6 +242,7 @@ async function login(rawName, pin, mode) {
     if (!(await set(K.acct(key), fresh, { nx: true }))) // someone claimed it a moment ago
       return { ok: false, taken: true, error: `“${name}” was just taken. Pick a different name.`, suggestions: await suggestNames(name) };
     acct = fresh; created = true;
+    noteJoined(key, fresh.created);
   } else if (!acct) {
     return { ok: false, notFound: true, error: `No player called “${name}” yet.` };
   } else if (!acct.hash) {
@@ -494,6 +496,57 @@ async function stats() {
   return out;
 }
 
+// ---------- new players for the admin screen ----------
+// lc:joined lists every account by when it was made. Accounts from before the list existed are added once, from a scan.
+const JOINED = 'lc:joined';
+function noteJoined(key, at) { zadd(JOINED, key, at || Date.now()).catch(() => {}); }
+let joinedFill = null;
+function fillJoined() {
+  if (!joinedFill) joinedFill = (async () => {
+    if (await meta('joined-filled')) return;
+    if (r) {
+      let batch = [];
+      const flush = async () => {
+        if (!batch.length) return;
+        const vals = await r.mGet(batch), adds = [];
+        vals.forEach((v, i) => { try { const a = v && JSON.parse(v); if (a && a.name && a.created) adds.push({ score: Number(a.created), value: batch[i].slice(8) }); } catch (e) {} });
+        if (adds.length) await r.zAdd(JOINED, adds, { NX: true });
+        batch = [];
+      };
+      for await (const k of r.scanIterator({ MATCH: 'lc:acct:*', COUNT: 500 })) {
+        for (const key of Array.isArray(k) ? k : [k]) { batch.push(key); if (batch.length >= 200) await flush(); }
+      }
+      await flush();
+    } else {
+      for (const [k, e] of mem.kv) if (k.startsWith('lc:acct:') && e.v && e.v.created) await zadd(JOINED, k.slice(8), e.v.created);
+    }
+    await setMeta('joined-filled', Date.now());
+  })().catch((e) => { joinedFill = null; throw e; });
+  return joinedFill;
+}
+/** Accounts made in the last `days` days, newest first, with how far each one got. */
+async function newPlayers(days = 7, limit = 500) {
+  await fillJoined();
+  const since = Date.now() - days * 864e5;
+  let keys;
+  if (r) keys = (await r.zRangeWithScores(JOINED, '+inf', since, { BY: 'SCORE', REV: true, LIMIT: { offset: 0, count: limit } })).map((x) => x.value);
+  else keys = [...(mem.z.get(JOINED) || new Map())].filter(([, t]) => t >= since).sort((a, b) => b[1] - a[1]).slice(0, limit).map(([k]) => k);
+  if (!keys.length) return [];
+  const accts = r ? (await r.mGet(keys.map(K.acct))).map((v) => { try { return v && JSON.parse(v); } catch (e) { return null; } }) : await Promise.all(keys.map((k) => get(K.acct(k))));
+  const [wins, played, last] = await Promise.all([
+    Promise.all(keys.map((k) => zscore(K.wins(ALL), k))), Promise.all(keys.map((k) => zscore(K.played(ALL), k))),
+    r ? r.hmGet(K.last, keys).then((a) => a.map((x) => Number(x) || 0)) : hgetall(K.last).then((h) => keys.map((k) => h[k] || 0)),
+  ]);
+  // which days each one opened the game, from the daily active lists
+  const dayKeys = lastDays(Math.min(days, 120)).map((d) => 'lc:stat:active:' + d);
+  const seen = await Promise.all(dayKeys.map((dk) => (r ? r.smIsMember(dk, keys) : Promise.resolve(keys.map((k) => ((mem.kv.get(dk) || new Set()).has(k) ? 1 : 0))))));
+  return keys.map((k, i) => {
+    const a = accts[i] || {};
+    const days = seen.reduce((n, row) => n + (row[i] ? 1 : 0), 0);
+    return { name: a.name || k, joined: Number(a.created) || 0, protect: protectOf(a), email: a.email ? maskEmail(a.email) : null, games: Math.round(Math.max(played[i], wins[i])), wins: Math.round(wins[i]), lastGame: last[i] || 0, activeDays: days };
+  });
+}
+
 // ---------- personal table links: saylastcard.com/t/<slug> ----------
 // The slug is the account key with spaces as dashes. New usernames have no spaces, so slug == key.
 const slugOf = (key) => String(key || '').replace(/ /g, '-');
@@ -538,4 +591,4 @@ async function close() { if (r) { try { await flushChat(); await r.quit(); } cat
 // tests only: an account made under the older rules (names with spaces, PIN 1234)
 async function _legacy(name) { const salt = 'testsalt'; await set(K.acct(keyOf(name)), { name, salt, hash: await hashPin('1234', salt), created: Date.now() }); }
 
-module.exports = { _legacy, emailStart, emailVerify, setPinOnce, accountInfo, emailOn: () => Mailer.enabled(), slugOf, findBySlug, nameOfKey, noteMates, mates, isMate, init, login, checkName, fromSession, logout, recordResult, leaderboard, keyOf, persistent, close, savePush, pushSubs, dropPush, meta, setMeta, logChat, chatLog, allowPinReset, setNewPin, fbCreate, fbGet, fbList, fbUpdate, fbTodo, FB_STATUS, bumpStat, markActive, stats, GAMES };
+module.exports = { _legacy, emailStart, emailVerify, setPinOnce, accountInfo, emailOn: () => Mailer.enabled(), slugOf, findBySlug, nameOfKey, noteMates, mates, isMate, init, login, checkName, fromSession, logout, recordResult, leaderboard, keyOf, persistent, close, savePush, pushSubs, dropPush, meta, setMeta, logChat, chatLog, allowPinReset, setNewPin, fbCreate, fbGet, fbList, fbUpdate, fbTodo, FB_STATUS, bumpStat, markActive, stats, newPlayers, GAMES };

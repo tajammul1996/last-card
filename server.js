@@ -999,6 +999,14 @@ io.on('connection', (socket) => {
       server: { uptime: Math.round(process.uptime()), mem: process.memoryUsage().rss, build: BUILD, saved: !!kv, accounts: Accounts.persistent(), sockets: io.engine.clientsCount },
     });
   });
+  on('adminNewPlayers', async ({ days } = {}, ack) => {
+    if (!isAdmin(socket)) return ack({ ok: false, error: 'Not allowed.' });
+    const d = [7, 14, 30].includes(Number(days)) ? Number(days) : 7;
+    try {
+      const list = await Accounts.newPlayers(d);
+      ack({ ok: true, days: d, now: Date.now(), list: list.filter((x) => !ADMINS.has(Accounts.keyOf(x.name))) });
+    } catch (e) { console.error('adminNewPlayers:', e.message); ack({ ok: false, error: 'Couldn’t load new players. Try again.' }); }
+  });
   on('adminWatch', async ({ code }, ack) => {
     if (!isAdmin(socket)) return ack({ ok: false, error: 'Not allowed.' });
     const t = tables.get(String(code || '').toUpperCase());
