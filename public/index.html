@@ -989,6 +989,210 @@ html:not(.booted) #home,html:not(.booted) #tabbar{display:none}
 .t2-sub.skip{color:#ff8a80}
 .coach.no-arrow::after{display:none}
 .coach.to-right::after{left:auto;right:40px}
+
+/* ===== v2 polished table (phones) ===== */
+.tbar .ttl{background:transparent;border:0;color:inherit;text-align:left;padding:0;min-height:44px;justify-content:center;cursor:pointer;font:inherit}
+.tbar .ttl b{letter-spacing:0;font-size:17px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.tbar .ttl .info{display:inline-flex;align-items:center;justify-content:center;width:15px;height:15px;border-radius:999px;border:1.5px solid currentColor;font-size:10px;font-weight:800;margin-left:3px;vertical-align:-2px;box-sizing:border-box}
+@media (max-width:1023px){ #game #reactBtn{display:none} }
+.t2-seats{margin:2px 16px 0}
+.t2-tag{gap:10px;min-height:48px;padding:6px 8px}
+.t2-tag .av{width:30px;height:30px;font-size:13px}
+.t2-tag.cur{background:#16384f;border-color:rgba(245,239,227,.5)}
+.t2-tag.me.cur{background:rgba(255,201,74,.14);border-color:var(--gold)}
+.t2-mid{flex:1 1 auto;min-height:0;gap:10px;padding:6px 12px;justify-content:center}
+.t2-mid .piles{align-items:flex-start;gap:26px}
+.t2-mid .discard{padding:0;border:0;background:none;border-radius:13px}
+.t2-mid .drawpile{margin-top:4px}
+.t2-mid .pilecol{gap:10px}
+.discard-wrap .stackb{top:-14px;left:auto;right:-14px;transform:none;background:#ff8a3d;color:#2a1200;border:3px solid var(--felt);font-size:16px;padding:3px 10px}
+.drawbtn{min-height:44px;padding:0 14px;border-radius:999px;border:1px solid rgba(245,239,227,.25);background:rgba(245,239,227,.06);color:var(--ink);font:800 14px var(--body);display:inline-flex;align-items:center;justify-content:center;gap:6px;white-space:nowrap}
+.drawbtn[disabled]{opacity:.5}
+.drawbtn.take{border:2px solid #ff8a3d;color:#ffb27f;background:rgba(255,138,61,.12)}
+.drawbtn.keep{background:var(--ink);color:#0f2a3f;border-color:transparent}
+.drawbtn .spin{display:none}.drawbtn.wait .spin{display:inline-block}
+.matchchip{display:inline-flex;align-items:center;gap:6px;min-height:30px;padding:0 12px;border-radius:999px;background:rgba(245,239,227,.08);font-size:13px;font-weight:800;color:var(--ink);white-space:nowrap}
+.matchchip i{width:12px;height:12px;border-radius:999px;background:var(--cur)}
+.matchchip.hot{color:#ffb27f;background:rgba(255,138,61,.12)}
+.t2-feed{list-style:none;margin:0;padding:0;display:flex;flex-direction:column;align-items:center;gap:3px;max-width:100%}
+.t2-feed li{font-size:13px;color:var(--muted);text-align:center;line-height:1.3;max-width:34ch}
+.t2-feed li:last-child{font-size:14px;color:var(--ink);font-weight:600}
+.t2-feed.new li:last-child{animation:fadein .4s ease-out}
+.t2-turn{flex:none;margin:0 16px;padding:10px 12px 10px 14px;border-radius:16px;background:rgba(245,239,227,.07);display:flex;flex-direction:row;align-items:center;gap:12px}
+.t2-turn.mine{background:rgba(255,201,74,.12)}
+.t2-turn.urgent{background:rgba(255,138,61,.14);border:1px solid rgba(255,138,61,.45)}
+.t2-turn.urgent .t2-title{color:#ffb27f}
+.t2-tx{flex:1;min-width:0;display:flex;flex-direction:column;gap:2px}
+.t2-title{font-size:20px;color:var(--ink)}
+.t2-turn.mine .t2-title{color:var(--gold)}
+.t2-turn.mine.urgent .t2-title{color:#ffb27f}
+.t2-hint{font-size:14px;color:#c9d6e0;line-height:1.35}
+.t2-ring{position:relative;width:46px;height:46px;flex:none;border-radius:50%;display:grid;place-items:center;font:800 15px var(--body);font-variant-numeric:tabular-nums}
+.t2-ring::before{content:"";position:absolute;inset:0;border-radius:50%;background:conic-gradient(var(--rc) calc(var(--p)*1%),rgba(245,239,227,.14) 0);-webkit-mask:radial-gradient(circle,transparent 17px,#000 18px);mask:radial-gradient(circle,transparent 17px,#000 18px);transition:background 1s linear}
+.t2-ring[hidden]{display:none}
+.t2-acts{display:flex;flex-direction:column;gap:8px;padding:10px 16px 0}
+.t2-extra{display:flex;gap:8px}
+.handlbl{display:flex;justify-content:space-between;align-items:center;min-height:20px;font:800 12px var(--body);letter-spacing:.1em;text-transform:uppercase;color:var(--muted)}
+.lcbtn{min-height:54px;border-radius:16px;border:0;background:#ff8a3d;color:#2a1200;font:800 18px var(--body);box-shadow:0 0 0 6px rgba(255,138,61,.18);animation:lcpulse 1.6s ease-in-out infinite}
+@keyframes lcpulse{50%{box-shadow:0 0 0 10px rgba(255,138,61,.08)}}
+.lcdone{min-height:48px;border-radius:16px;border:1px solid rgba(143,224,181,.5);background:rgba(61,220,132,.1);color:#8fe0b5;font:800 16px var(--body);display:flex;align-items:center;justify-content:center;gap:8px}
+.t2-reacts{display:flex;justify-content:center;gap:10px}
+.t2-reacts button{width:52px;height:44px;border-radius:14px;border:1px solid rgba(245,239,227,.12);background:rgba(245,239,227,.05);font-size:22px;line-height:1}
+.handwrap.q2 .hand{padding:38px 14px calc(30px + env(safe-area-inset-bottom))}
+.handwrap.q2::before,.handwrap.q2::after{top:38px}
+.hand.fan .hcard.ok .card,.handwrap.q2 .hcard.ok .card{transform:translateY(-28px);box-shadow:0 0 0 3px var(--felt),0 0 0 6px #6ee7f2,0 12px 22px rgba(0,0,0,.45)}
+.hand.fan .hcard.no .card,.handwrap.q2 .hcard.no .card{transform:translateY(10px);filter:brightness(.6) saturate(.7)}
+.handwrap.myturn{box-shadow:none}
+.handwrap.q2 .hcard.fresh::before{content:"Just drawn";bottom:auto;top:-52px;background:#6ee7f2;color:#062033;padding:3px 9px;box-shadow:0 4px 10px rgba(0,0,0,.35)}
+.hand.fan .hcard.fresh{z-index:3}
+/* colour shape under the corner number, so colours read without colour vision */
+.card .corner.tl{display:flex;flex-direction:column;align-items:center;gap:calc(var(--w)*.04)}
+.card .corner .sh{display:block;width:calc(var(--w)*.13);height:calc(var(--w)*.13);fill:var(--ink)}
+.card.inky .corner .sh{fill:#2a1d00}
+.hand.dense .card.flat .corner.tl{display:flex}
+/* round over */
+.t2-mid.won{flex:0 0 auto;min-height:0;padding:14px 12px 10px;gap:12px}
+.wincard{transform:rotate(-6deg)}
+.t2-wonline{margin:0;font-size:15px;color:var(--soft);text-align:center;max-width:34ch}
+
+@media (max-width:1023px){
+  .over-sheet{position:static;display:flex;flex:1 0 auto;background:transparent;z-index:auto}
+  .over-sheet .sheet-card{max-height:none;flex:1;border-bottom:0;padding-top:10px}
+}
+.ov-head{display:flex;align-items:center;gap:14px}
+.ov-head>div{flex:1;min-width:0}
+.ov-head .av.md{width:52px;height:52px;font-size:22px}
+.ov-head h2{font-size:30px;line-height:1.05}
+.ov-head h2.me{color:var(--gold)}
+.ov-rec{display:inline-flex;align-items:center;gap:6px;color:var(--gold);font-weight:800;white-space:nowrap}
+.ov-close{margin:-6px 0 0;color:var(--gold);font-weight:700;font-size:15px}
+.ov-stand{display:flex;flex-direction:column;gap:6px}
+.ov-th{display:flex;justify-content:space-between;padding:0 14px;font-weight:800;font-size:11px;letter-spacing:.1em;text-transform:uppercase;color:var(--muted)}
+.ov-row{display:flex;align-items:center;gap:10px;min-height:48px;padding:0 14px;border-radius:14px;background:rgba(245,239,227,.05)}
+.ov-row b{font-size:15px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;min-width:0}
+.ov-left{font-size:13px;color:var(--muted);flex:1;min-width:0;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.ov-row b:has(+ .ov-n){flex:1}
+.ov-n{font:800 18px var(--display);min-width:28px;text-align:right}
+.ov-n.out{color:#8fe0b5;font-size:15px}
+.ready-box{padding:0;background:none;gap:10px}
+.rd-row{display:flex;align-items:center;gap:10px}
+.rd-ppl{display:flex;gap:10px;flex-wrap:nowrap;flex:none}
+.rd-p{opacity:.5}
+.rd-tick{top:auto;bottom:-4px;right:-5px;width:18px;height:18px}
+#rdStatus{margin-left:auto;font-size:13px;color:var(--muted);font-weight:700;text-align:right}
+#rdStatus.hot{color:var(--gold)}
+.ov-go{min-height:56px;font-size:17px}
+.ov-btns{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:8px}
+.ov-btns.two{grid-template-columns:repeat(2,minmax(0,1fr))}
+.ov-b{min-height:44px;border-radius:14px;border:1px solid rgba(245,239,227,.14);background:transparent;color:var(--ink);font:800 15px var(--body);display:flex;align-items:center;justify-content:center;gap:6px;padding:0 6px}
+.ov-b svg{width:18px;height:18px;flex:none}
+.ov-b.out{color:#ffb3ab}
+.ov-nudge{display:flex;align-items:center;gap:10px;padding:10px 12px 10px 14px;border-radius:16px;background:rgba(255,201,74,.08);border:1px solid rgba(255,201,74,.3)}
+.ov-nudge span{flex:1;font-size:14px}
+/* colour picker */
+#picker .swatches button{height:96px;border:3px solid transparent;align-items:center;justify-content:center;gap:4px;text-align:center;padding:8px}
+#picker .swatches button b{font-size:20px}
+#picker .swatches button.most{box-shadow:none;border-color:var(--ink)}
+#picker .pk-keep{background:transparent;border:0;color:var(--muted);min-height:44px;font-weight:800}
+/* small phones (iPhone SE) */
+@media (max-height:700px){
+  .t2-seats{margin-top:0;gap:4px}
+  .t2-tag{min-height:42px;padding:4px 6px;gap:8px}.t2-tag .av{width:26px;height:26px;font-size:12px}
+  .t2-mid{gap:6px;padding:4px 12px}
+  .t2-turn{padding:8px 10px 8px 12px}.t2-title{font-size:17px}.t2-hint{font-size:13px}
+  .t2-ring{width:40px;height:40px;font-size:14px}.t2-ring::before{-webkit-mask:radial-gradient(circle,transparent 14px,#000 15px);mask:radial-gradient(circle,transparent 14px,#000 15px)}
+  .t2-acts{padding-top:8px}
+  .lcbtn{min-height:48px}
+  .handwrap.q2 .hand{padding-top:34px;padding-bottom:calc(18px + env(safe-area-inset-bottom))}
+  .t2-acts .handlbl{display:none}
+  .t2-acts:has(.handlbl:only-child){padding-top:0}
+  .t2-mid.won{padding:8px 12px 4px;gap:6px}.t2-mid.won .wincard .card{--w:56px!important}
+  .over-sheet .sheet-card{gap:12px}.ov-row{min-height:42px}.ov-head h2{font-size:26px}
+}
+
+/* ===== v2 home ===== */
+.greet-wrap{display:flex;flex-direction:column;gap:6px}
+.greet-sub{margin:0;font-size:16px;color:var(--soft)}
+#home.out .appbar .acct{display:none}
+#home.out .tiles2{display:none}
+#homeAuth{gap:14px}
+.ha-prac{min-height:52px;background:transparent;border:1px solid rgba(245,239,227,.18);color:var(--ink);gap:8px;font-weight:800}
+.ha-note{margin:0;text-align:center}
+.steps3{list-style:none;margin:8px 0 0;padding:0;display:flex;flex-direction:column;gap:10px}
+.steps3 li{display:flex;align-items:center;gap:12px;font-weight:700;color:var(--soft)}
+.steps3 i{font-style:normal;width:28px;height:28px;border-radius:999px;background:rgba(255,201,74,.14);color:var(--gold);display:grid;place-items:center;font-weight:800;font-size:14px}
+.mt-note{margin:0;text-align:center;font-size:13px;color:var(--muted)}
+.mytable:not(.closed) .mt-note{display:none}
+.mytable.closed .mt-wa,.mytable.closed .mt-sq,.mytable.closed #myLink{display:none}
+.mytable.closed .mt-row3{grid-template-columns:1fr}
+.mytable.soft{display:grid;grid-template-columns:1fr 1fr;gap:10px;padding:16px;background:rgba(245,239,227,.05);border-color:var(--line-2)}
+.mytable.soft>*{grid-column:1/-1}
+.mytable.soft .mt-top h2{font-size:18px}
+.mytable.soft .mt-openbtn{grid-column:1;min-height:52px;font-size:16px;background:transparent;color:var(--ink);border:1px solid rgba(245,239,227,.18)}
+.mytable.soft .mt-row3{grid-column:2}
+.mytable.soft .mt-invite{border:1px solid rgba(245,239,227,.18)!important;color:var(--ink)!important}
+.mytable.soft .mt-note{display:none}
+.namechips{display:flex;gap:8px;flex-wrap:wrap;margin-top:-4px}.namechips .fixchip{margin:0;min-height:44px;padding:0 16px}
+
+/* ===== v2 lobby ===== */
+.lobby{gap:14px}
+.lb-sec{display:flex;flex-direction:column;gap:8px}
+.lb-code{color:var(--ink);letter-spacing:.12em}
+.lb-send{gap:12px;padding:16px;border-radius:20px}
+.lb-send h2{font-size:22px}
+.lb-wa{min-height:54px;background:#25d366;color:#052e16;border-color:transparent;gap:8px;font-weight:800;font-size:16px;text-decoration:none}
+.lb-o{min-height:52px;background:transparent;border:1px solid rgba(245,239,227,.18);color:var(--ink);gap:6px;font-weight:800;text-decoration:none;min-width:0;padding:0 10px}
+.lb-o span{overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.lb-row2{display:grid;grid-template-columns:minmax(0,1fr) 52px;gap:8px}
+.lb-row3{display:grid;grid-template-columns:minmax(0,1fr) minmax(0,1fr) 52px;gap:8px}
+.lb-more{padding:14px;gap:10px;border-radius:18px;background:rgba(245,239,227,.05)}
+.lb-head{display:flex;align-items:baseline;justify-content:space-between;gap:8px;flex-wrap:wrap}
+.lb-head h2{font-size:16px;font-family:var(--body)}
+.lb-qr img{max-width:180px;align-self:center}
+.lb-wait{align-items:center;text-align:center;padding:24px 18px;gap:10px}
+.lb-wait h2{font-size:22px}
+.lb-avs .av{width:44px;height:44px;font-size:18px}
+.lb-rules{text-align:center;margin:0}
+.lb-dis{min-height:58px;border-radius:18px;border:1px dashed rgba(245,239,227,.25);background:transparent;color:var(--muted);font-weight:800;font-size:16px}
+.dealbar #shareBtn{width:100%}
+
+/* ===== v2 invite ===== */
+.inv-who{display:flex;align-items:center;gap:10px;justify-content:center}
+.inv-who .av{width:34px;height:34px}
+.inv-box{gap:14px}
+.inv-not{margin-top:auto;min-height:48px;background:transparent;border:0;color:var(--muted);font-weight:800}
+
+/* ===== v2 ranks ===== */
+@media (max-width:1023px){ #board.from-tab #boardBack{display:none} }
+.pod .blk{gap:2px;padding:10px 0;justify-content:center}
+.pod .blk .pk{font-size:12px;font-weight:800;opacity:.75}
+.pod .blk small{letter-spacing:.02em;text-transform:none;font-weight:700}
+.pod.p1 .blk{background:rgba(255,201,74,.16);color:var(--ink);height:120px}
+.pod.p2 .blk{height:96px;background:rgba(245,239,227,.07)}.pod.p3 .blk{height:80px;background:rgba(245,239,227,.07)}
+
+/* ===== v2 you ===== */
+.ystats{display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:8px}
+.ystat{display:flex;flex-direction:column;align-items:center;gap:2px;padding:12px 4px;border-radius:14px;background:rgba(245,239,227,.05)}
+.ystat b{font:800 20px var(--display);min-height:24px;display:flex;align-items:center}
+.ystat span{font-size:11px;font-weight:700;color:var(--muted);text-transform:uppercase;letter-spacing:.06em}
+.yset .yrow{display:flex;align-items:center;gap:12px;min-height:60px;padding:0 16px;border-bottom:1px solid rgba(245,239,227,.08)}
+.yset .yrow>b{font-size:16px;flex:1}
+.yset .yrow .yt{flex:1;display:flex;flex-direction:column}.yset .yrow .yt b{font-size:16px}.yset .yrow .yt span{font-size:13px;color:var(--muted)}
+.you-list .ytog,.ytog{display:block;min-height:0;border-bottom:0;width:50px;height:30px;border-radius:999px;background:rgba(245,239,227,.18);position:relative;flex:none;border:0;padding:0}
+.ytog i{position:absolute;left:3px;top:3px;width:24px;height:24px;border-radius:999px;background:#fff;transition:transform .15s}
+.ytog[aria-checked="true"]{background:#1d9a5b}.ytog[aria-checked="true"] i{transform:translateX(20px)}
+.yout{min-height:52px;color:#ffb3ab;gap:8px}
+
+/* ===== v2 join with code ===== */
+.codewrap{position:relative;display:block}
+.codebox{display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:10px}
+.codebox span{height:64px;border-radius:14px;background:var(--deep);border:1px solid rgba(245,239,227,.18);display:grid;place-items:center;font:800 28px var(--display);color:var(--ink)}
+.codebox span.e{color:rgba(245,239,227,.25)}
+.codebox span.cur{border:2px solid var(--gold)}
+.codebox.bad span{border:2px solid #ff8a80;color:#ffb3ab}
+.codebox.ok span{border-color:rgba(143,224,181,.6)}
+.code-ghost{position:absolute;inset:0;width:100%;opacity:0;font-size:16px;caret-color:transparent;border:0;background:transparent;color:transparent}
+#joinSheet .pk-keep{background:transparent;border:0;color:var(--muted);min-height:44px;font-weight:800}
 </style>
 </head>
 <body>
@@ -1012,15 +1216,16 @@ html:not(.booted) #home,html:not(.booted) #tabbar{display:none}
     </header>
     <main class="home-grid">
       <div class="home-main" id="homePlay">
-        <h1 class="greet" id="greet">Ready for a round?</h1>
+        <div class="greet-wrap"><h1 class="greet" id="greet">Ready for a round?</h1><p class="greet-sub" id="greetSub" hidden></p></div>
         <div class="offline-box" id="offlineBox" role="status" hidden>
           <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M2 8.8a15 15 0 0 1 4.2-2.6M10.7 5.1A15 15 0 0 1 22 8.8M5 12.9a10 10 0 0 1 5.2-2.7M16.8 11.3A10 10 0 0 1 19 12.9M8.5 16.4a5 5 0 0 1 7 0M12 20h.01M3 3l18 18"/></svg>
           <span>You’re offline. Tables come back when you reconnect. Practice still works.</span>
         </div>
         <section class="card-box" id="homeAuth" aria-labelledby="haT" hidden>
-          <h2 id="haT">Who’s playing?</h2>
-          <p class="note" style="margin-top:-6px">Pick a username and play. No password needed.</p>
+          <h2 id="haT" class="sr">Pick a username</h2>
           <div id="homeAuthSlot"></div>
+          <button class="btn ha-prac" id="haPractice" type="button"><svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="4" y="8" width="16" height="12" rx="3"/><path d="M12 4v4M9 13h.01M15 13h.01"/></svg>Or practise against the computer</button>
+          <p class="note ha-note" id="haNote">Played before? Type your email above to sign in.</p>
         </section>
         <div id="inviteBox"></div>
         <div id="rejoinBox"></div>
@@ -1033,6 +1238,7 @@ html:not(.booted) #home,html:not(.booted) #tabbar{display:none}
             <button class="btn mt-sq" id="copyMine" type="button" aria-label="Copy your link"><svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="9" y="9" width="12" height="12" rx="2"/><path d="M5 15H4a1 1 0 0 1-1-1V4a1 1 0 0 1 1-1h10a1 1 0 0 1 1 1v1"/></svg></button>
           </div>
           <p class="mt-linkline" id="myLink"></p>
+          <p class="mt-note" id="mtNote">Inviting opens your table too.</p>
           <p class="err" id="homeErr" role="alert"></p>
           <p class="note" id="homeNote"></p>
         </section>
@@ -1041,6 +1247,7 @@ html:not(.booted) #home,html:not(.booted) #tabbar{display:none}
           <button class="tile2" id="joinOpen" type="button"><svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="#ffc94a" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="3" y="6" width="18" height="12" rx="2"/><path d="M7 10h.01M11 10h.01M15 10h.01M7 14h10"/></svg><span>Join with code</span></button>
           <button class="tile2" id="practiceRow" type="button"><svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="#ffc94a" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="4" y="8" width="16" height="12" rx="3"/><path d="M12 4v4M9 13h.01M15 13h.01"/></svg><span>Practice</span></button>
         </div>
+        <ol class="steps3" id="homeSteps" hidden aria-label="How it works"><li><i>1</i>Open your table</li><li><i>2</i>Send friends your link</li><li><i>3</i>Play together</li></ol>
         <section class="install-box" id="installBox" aria-labelledby="instT" hidden>
           <img src="/icons/icon-192.png" alt="" width="44" height="44" loading="lazy">
           <span class="it"><b id="instT">Get the app</b><span>Full screen, on your home screen, opens in a tap.</span></span>
@@ -1113,7 +1320,7 @@ html:not(.booted) #home,html:not(.booted) #tabbar{display:none}
 
 <div id="board" class="screen" hidden>
   <div class="wrap board">
-    <div class="board-head"><button class="iconbtn" id="boardBack" aria-label="Back"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M15 18l-6-6 6-6"/></svg></button><h1>Leaderboard</h1></div>
+    <div class="board-head"><button class="iconbtn" id="boardBack" aria-label="Back"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M15 18l-6-6 6-6"/></svg></button><h1>Ranks</h1></div>
     <div class="board-filters">
       <div class="pills" id="lbGames" role="group" aria-label="Game"></div>
       <div class="seg" id="lbPeriod" role="group" aria-label="Time range" style="min-width:260px">
@@ -1133,7 +1340,7 @@ html:not(.booted) #home,html:not(.booted) #tabbar{display:none}
   <header class="tbar">
     <button class="iconbtn" id="gAdmBack" aria-label="Back to admin" hidden><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M15 18l-6-6 6-6"/></svg></button>
     <button class="iconbtn" id="menuBtn" aria-label="Table menu"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" aria-hidden="true"><path d="M4 7h16M4 12h16M4 17h16"/></svg><i class="dot" id="menuBtnDot" hidden></i></button>
-    <span class="ttl"><b id="gCode">----</b><span id="gSub"></span></span>
+    <button class="ttl" id="gTtl" type="button" aria-label="Room info and house rules"><b id="gCode">----</b><span id="gSub"></span></button>
     <span class="adm-tag" id="gAdmTag" hidden><svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M17.9 17.9A10 10 0 0 1 12 19c-6.4 0-10-7-10-7a18 18 0 0 1 4.1-5M9.9 5.2A9 9 0 0 1 12 5c6.4 0 10 7 10 7a18 18 0 0 1-2.2 3.2M2 2l20 20"/></svg>Hidden</span>
     <button class="watchbtn" id="watchBtn" aria-expanded="false" hidden><svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M2 12s3.6-7 10-7 10 7 10 7-3.6 7-10 7S2 12 2 12z"/><circle cx="12" cy="12" r="3"/></svg><span id="watchN">0</span></button>
     <button class="iconbtn" id="reactBtn" aria-label="Send a reaction" aria-expanded="false"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="12" cy="12" r="9"/><path d="M8.5 14.5s1.3 2 3.5 2 3.5-2 3.5-2M9 9.5h.01M15 9.5h.01"/></svg></button>
@@ -1186,13 +1393,12 @@ html:not(.booted) #home,html:not(.booted) #tabbar{display:none}
 <div class="sheet" id="picker" hidden>
   <div class="sheet-card" role="dialog" aria-modal="true" aria-labelledby="pickTitle">
     <span class="grab" aria-hidden="true"></span>
-    <h2 id="pickTitle">Pick a colour</h2>
-    <p class="note" style="margin-top:-8px">Everyone has to match it next.</p>
+    <h2 id="pickTitle">Pick the next colour</h2>
     <div class="swatches">
       <button data-col="r" style="background:var(--red)"><b>Red</b><small></small></button><button data-col="y" style="background:var(--yellow);color:#2a1d00;text-shadow:none"><b>Yellow</b><small></small></button>
       <button data-col="g" style="background:var(--green)"><b>Green</b><small></small></button><button data-col="b" style="background:var(--blue)"><b>Blue</b><small></small></button>
     </div>
-    <button class="btn" data-close="picker">Keep the Wild for later</button>
+    <button class="pk-keep" data-close="picker">Keep the Wild for later</button>
   </div>
 </div>
 
@@ -1235,13 +1441,15 @@ html:not(.booted) #home,html:not(.booted) #tabbar{display:none}
   <div class="sheet-card" role="dialog" aria-modal="true" aria-labelledby="jsT">
     <span class="grab" aria-hidden="true"></span>
     <button class="iconbtn sheet-close" data-close="joinSheet" aria-label="Close"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" aria-hidden="true"><path d="M6 6l12 12M18 6L6 18"/></svg></button>
-    <div><h2 id="jsT">Join a friend’s table</h2><p class="note" style="margin:4px 0 0">Type the 4-letter code from their screen. Got a link instead? Just open it.</p></div>
+    <div><h2 id="jsT">Join a friend’s table</h2><p class="note" style="margin:4px 0 0">Type the 4-letter code from their screen. Got a link? Just open it.</p></div>
     <form id="joinForm" autocomplete="off" style="display:flex;flex-direction:column;gap:12px">
-      <label class="fld" for="codeInp">Table code
-        <input id="codeInp" class="inp code-big" maxlength="4" placeholder="ABCD" autocapitalize="characters" autocomplete="off" spellcheck="false" enterkeyhint="go" aria-describedby="jsRes">
+      <label class="codewrap" for="codeInp"><span class="sr">Table code</span>
+        <span class="codebox" id="codeBox" aria-hidden="true"><span class="cur">–</span><span>–</span><span>–</span><span>–</span></span>
+        <input id="codeInp" class="code-ghost" maxlength="4" autocapitalize="characters" autocomplete="off" spellcheck="false" enterkeyhint="go" aria-describedby="jsRes">
       </label>
-      <div id="jsRes" role="status" aria-live="polite"></div>
+      <div id="jsRes" role="status" aria-live="polite"><p class="note" style="margin:0">You join as soon as the 4th letter is in.</p></div>
       <div id="jsAct"></div>
+      <button type="button" class="pk-keep" data-close="joinSheet">Cancel</button>
     </form>
   </div>
 </div>

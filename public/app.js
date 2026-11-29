@@ -9,8 +9,10 @@ function load(k) { try { return localStorage.getItem(k) || ''; } catch (e) { ret
 const ICON = {
   back: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M15 18l-6-6 6-6"/></svg>',
   share: '<svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="18" cy="5" r="3"/><circle cx="6" cy="12" r="3"/><circle cx="18" cy="19" r="3"/><path d="M8.6 13.5l6.8 4M15.4 6.5l-6.8 4"/></svg>',
+  rank: '<svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M8 21V11M16 21V7M12 21V3M4 21h16"/></svg>',
   trophy: '<svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="#ffc94a" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M8 21h8M12 17v4M7 4h10v5a5 5 0 0 1-10 0V4zM17 6h3v2a3 3 0 0 1-3 3M7 6H4v2a3 3 0 0 0 3 3"/></svg>',
 };
+const ICON_BOT = '<svg width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="4" y="8" width="16" height="12" rx="3"/><path d="M12 4v4M9 13h.01M15 13h.01"/></svg>';
 const IDLE_SKIP_S = 45;
 const BOOT_AT = window.LC_BOOT || Date.now();
 const isWide = () => matchMedia('(min-width:1024px)').matches;
@@ -29,7 +31,7 @@ let idleTimer = null, idleAt = 0; // idle-close countdown
 let admData = null, admTimer = null, admTab = 'tables', adminWatching = null; // admin (see below)
 let view = 'home', curCode = null, G = null, boardFrom = 'home', boardGame = 'all', boardPeriod = 'week';
 let armedCall = false, seenV = -1, lastTopV = -1, pendingWild = null, scrollToPlayable = false;
-let chatMsgs = [], unread = 0, afterSignIn = null, recorded = null;
+let chatMsgs = [], unread = 0, afterSignIn = null, recorded = null, authJoinLabel = '';
 // offline the Socket.IO script may be missing: a stand-in keeps the app (and practice) working
 const socket = typeof io === 'function' ? io({ transports: ['websocket', 'polling'] }) : { connected: false, on() {}, emit() {}, timeout() { return this; } };
 
@@ -118,11 +120,13 @@ function toast(msg, kind, html) {
   while (box.children.length > (view === 'game' ? 2 : 3)) box.firstChild.remove();
   setTimeout(() => el.remove(), kind === 'admalert' || kind === 'fbreply' ? 9000 : kind === 'win' ? 4200 : kind === 'chatmsg' ? 4000 : 2800);
 }
+const SHAPE = { b: '<circle cx="6" cy="6" r="5"/>', r: '<path d="M6 .5 11.5 6 6 11.5.5 6z"/>', y: '<path d="M6 1 11.5 11H.5z"/>', g: '<rect x="1" y="1" width="10" height="10" rx="1.5"/>' };
+const shapeSVG = (col) => (SHAPE[col] ? `<svg class="sh" viewBox="0 0 12 12" aria-hidden="true">${SHAPE[col]}</svg>` : '');
 function cardHTML(c, o) {
   o = o || {};
   const col = cc(c), v = cv(c), wild = col === 'w', lab = label(c), tag = o.tag || 'div', ul = v === '6' || v === '9' ? ' ul' : '';
   const mid = wild ? (v === 'F' ? '+4' : '') : lab;
-  return `<${tag} class="card ${o.cls || ''}${col === 'y' ? ' inky' : ''}" style="--w:${typeof o.w === 'string' ? o.w : (o.w || 64) + 'px'};--c:${CVAR[col]}" ${o.attrs || ''} aria-label="${esc(o.aria || cardName(c))}"><span class="face"><span class="ring ${wild ? 'ring-wild' : ''}"></span><span class="mid${wild ? ' mid-wild' : ''}${ul}">${esc(mid)}</span>${wild && v !== 'F' ? '<span class="corner tl"><i class="wdot"></i></span><span class="corner br"><i class="wdot"></i></span>' : `<span class="corner tl${ul}">${esc(lab)}</span><span class="corner br${ul}">${esc(lab)}</span>`}</span></${tag}>`;
+  return `<${tag} class="card ${o.cls || ''}${col === 'y' ? ' inky' : ''}" style="--w:${typeof o.w === 'string' ? o.w : (o.w || 64) + 'px'};--c:${CVAR[col]}" ${o.attrs || ''} aria-label="${esc(o.aria || cardName(c))}"><span class="face"><span class="ring ${wild ? 'ring-wild' : ''}"></span><span class="mid${wild ? ' mid-wild' : ''}${ul}">${esc(mid)}</span>${wild && v !== 'F' ? '<span class="corner tl"><i class="wdot"></i></span><span class="corner br"><i class="wdot"></i></span>' : `<span class="corner tl"><span class="${ul.trim()}">${esc(lab)}</span>${shapeSVG(col)}</span><span class="corner br${ul}">${esc(lab)}</span>`}</span></${tag}>`;
 }
 function backHTML(w, cls) { return `<div class="card back ${cls || ''}" style="--w:${typeof w === 'string' ? w : w + 'px'}"><span class="face"><span class="ring"></span><span class="wordmark">Last<br>Card</span></span></div>`; }
 
@@ -183,7 +187,7 @@ function show(v) {
   view = v;
   document.body.classList.toggle('in-game', v === 'game');
   for (const id of ['home', 'invite', 'board', 'game', 'admin', 'feedback']) $('#' + id).hidden = id !== v;
-  const tabs = v === 'home' || v === 'board';
+  const tabs = (v === 'home' && !!me) || v === 'board';
   $('#tabbar').hidden = !tabs; document.body.classList.toggle('has-tabs', tabs);
   if (v === 'board') paintTabs('rank');
   if (v !== 'game') { closeSheets('signin'); $('#chat').classList.remove('open'); }
@@ -236,16 +240,17 @@ function daysAgo(t) {
 function resetAuth() { authStep = 'name'; authName = ''; authInfo = null; guardOk = false; }
 function renderAuth() {
   const go = $('#siGo'), body = $('#siBody'); go.hidden = false; go.disabled = false; $('#siErr').textContent = '';
+  $('#haPractice').hidden = authStep !== 'name'; $('#haNote').hidden = authStep !== 'name' || !emailOn;
   const nm = esc(authName), key = authName.toLowerCase();
   if (authStep === 'name') {
     const known = knownNames();
     body.innerHTML = `${known.length ? `<section class="known" aria-labelledby="knT"><h3 class="known-h" id="knT">Played on this phone</h3>${known.map((k) => `<button type="button" class="known-btn" data-known="${esc(k.name)}">${avatarFor(k.name.toLowerCase(), k.name)}<span class="t"><b>Continue as ${esc(k.name)}</b>${k.at ? `<span>Last here ${daysAgo(k.at)}</span>` : ''}</span>${CHEV}</button>`).join('')}</section><div class="or-line" aria-hidden="true"><span>or someone else</span></div>` : ''}
-      <label class="fld" for="siName">${emailOn ? 'Your username, or email' : 'Your username'}
+      <label class="fld" for="siName">${!me && view === 'invite' ? 'Pick a username to join' : !me && view === 'home' ? 'Pick a username' : emailOn ? 'Your username, or email' : 'Your username'}
         <input id="siName" class="inp" maxlength="${emailOn ? 254 : 18}" placeholder="${emailOn ? 'sam_k or you@email.com' : 'sam_k'}" autocomplete="username" autocapitalize="none" spellcheck="false" enterkeyhint="next" aria-describedby="siHint" value="${nm}">
       </label>
       <p class="hint" id="siHint" role="status">New here? Pick a username: 3+ letters or numbers, no spaces.</p>
       <div id="siFix"></div>`;
-    go.textContent = 'Continue';
+    go.textContent = authJoinLabel && !me && view === 'invite' ? authJoinLabel : 'Continue';
     if (authName) liveCheck();
   } else if (authStep === 'emailAsk') {
     const i = authInfo || {};
@@ -312,7 +317,15 @@ async function liveCheck() {
   if (seq !== checkSeq || !r.ok || authStep !== 'name') return;
   if (!r.valid) { setHint('bad', r.error); if (r.fix) { $('#siFix').innerHTML = `<button type="button" class="fixchip" data-fix="${esc(r.fix)}">Use @${esc(r.fix)}</button>`; } }
   else if (r.available) setHint('ok', `@${r.name} is free. Continue to start playing.`);
-  else setHint('ok', `@${r.name} has played before. Continue to sign in.`);
+  else {
+    setHint('ok', `@${r.name} has played before. If it’s yours, continue to sign in. Or pick a free one:`);
+    // a few free names close to the one they typed
+    const base = r.name.replace(/[^a-z0-9_]/gi, '').slice(0, 14), cands = [base + (2 + Math.floor(Math.random() * 8)), base + '_' + 'kmrsx'[Math.floor(Math.random() * 5)], base + 'x'];
+    const res = await Promise.all(cands.map((n) => send('checkName', { name: n }, true)));
+    if (seq !== checkSeq || authStep !== 'name') return;
+    const free = res.filter((x) => x.ok && x.valid && x.available).map((x) => x.name);
+    $('#siFix').innerHTML = free.length ? `<div class="namechips">${free.map((n) => `<button type="button" class="fixchip" data-fix="${esc(n)}">${esc(n)}</button>`).join('')}</div>` : '';
+  }
 }
 async function goName(name, picked = false) {
   name = (name || '').trim().replace(/^@/, '');
@@ -370,7 +383,7 @@ $('#siBody').addEventListener('click', async (e) => {
   }
 });
 function openSignIn(then) {
-  afterSignIn = then || null;
+  afterSignIn = then || null; authJoinLabel = '';
   closeSheets();
   if (!$('#signin').contains($('#siForm'))) $('#siTitle').after($('#siForm'));
   if (me) {
@@ -625,14 +638,20 @@ function showHome(tab) {
   const ab = $('#acctBtn');
   if (me) { ab.className = 'acct'; ab.innerHTML = avatarFor(me.name.toLowerCase(), me.name) + esc(me.name); ab.setAttribute('aria-label', 'Your account, ' + me.name); }
   else { ab.className = 'acct out'; ab.textContent = 'Sign in'; ab.removeAttribute('aria-label'); }
-  $('#greet').textContent = me ? `Ready for a round, ${me.name}?` : 'Ready for a round?';
+  const hadGame = lastGameSeen || load('lc-had-last') === '1' || (last && !last.mine);
+  $('#home').classList.toggle('out', !me);
+  $('#tabbar').hidden = !me; document.body.classList.toggle('has-tabs', !!me);
+  $('#greet').textContent = !me ? 'Card games with your friends' : hadGame ? 'Ready for a round?' : `Welcome, ${me.name}`;
+  const gs = $('#greetSub'); gs.hidden = !!me && hadGame;
+  gs.textContent = !me ? 'Free, no download, no password.' : 'Open your table, then send your link.';
+  $('#homeSteps').hidden = !!me || offline;
   $('#adminBtn').hidden = !(me && me.admin);
   paintFbDots();
   $('#homeErr').textContent = '';
   // signed out: the sign-in form sits right on the page instead of hiding behind a header button
   const authBox = $('#homeAuth');
   authBox.hidden = !!me; $('#newGameBox').hidden = !me;
-  if (!me) { $('#homeAuthSlot').appendChild($('#siForm')); renderAuth(); }
+  if (!me) { afterSignIn = null; authJoinLabel = ''; $('#homeAuthSlot').appendChild($('#siForm')); renderAuth(); }
   else if (!$('#signin').contains($('#siForm'))) $('#siTitle').after($('#siForm'));
   const box = $('#rejoinBox');
   if (last && me && !last.mine) {
@@ -640,10 +659,10 @@ function showHome(tab) {
     const chip = last.status === 'playing' ? (last.yourTurn ? 'Your turn' : `Round ${last.round || 1}`) : last.status === 'over' ? 'Round over' : 'In the lobby';
     const sub = others.length ? (last.status === 'playing' ? `Round ${last.round || 1} with ` : 'With ') + listNames(others.slice(0, 3)) + (others.length > 3 ? ` and ${others.length - 3} more` : '') : 'Just you so far';
     box.innerHTML = `<section class="rejoin2" aria-labelledby="rjT">
-      <div class="rj-top"><span id="rjT" class="rj-eye">Your table</span><span class="rj-chip ${last.yourTurn ? 'hot' : ''}">${esc(chip)}</span></div>
+      <div class="rj-top"><span id="rjT" class="rj-eye">${last.status === 'playing' ? 'Still playing' : 'Your last table'}</span><span class="rj-chip ${last.yourTurn ? 'hot' : ''}">${esc(chip)}</span></div>
       <div class="rj-mid"><span class="rj-code">${esc(last.code)}</span><span class="stack-av" aria-hidden="true">${others.slice(0, 4).map((n) => avatarFor(n.toLowerCase(), n, { size: 'sm' })).join('')}</span></div>
       <p class="rj-sub">${esc(sub)}</p>
-      <button class="btn gold block" id="rejoinBtn" style="min-height:52px;font-size:16px">Rejoin table</button>
+      <button class="btn gold block" id="rejoinBtn" style="min-height:52px;font-size:16px">${last.host && last.host !== me.name ? `Back to ${esc(last.host)}’s table` : 'Back to the table'}</button>
     </section>`;
     $('#rejoinBtn').onclick = () => openTable(last.code, 'rejoin');
   } else box.innerHTML = '';
@@ -658,6 +677,7 @@ function showHome(tab) {
   if (!offline) loadHomeBoard();
 }
 $('#practiceRow').onclick = () => openPracticeSetup();
+$('#haPractice').onclick = () => openPracticeSetup();
 
 /* ---------- offline ---------- */
 let offline = false;
@@ -735,7 +755,8 @@ function paintMyTable() {
   $('#myLink').innerHTML = esc(location.host) + '/t/<b>' + esc(me.slug || slugFor(me.name)) + '</b> · same link every time';
   $('#waBtn').href = waHref(shareText(me.name, link));
   const st = $('#mtStatus'); st.classList.toggle('open', open); st.classList.toggle('wait', !connReady);
-  st.lastElementChild.textContent = !connReady ? 'Connecting' : open ? (last.players && last.players.length ? `Open · ${last.players.length + 1} at the table` : 'Open · waiting for friends') : 'Closed';
+  st.lastElementChild.textContent = !connReady ? 'Connecting' : open ? (last.players && last.players.length ? `Open · ${last.players.length + 1} at the table` : 'Open · waiting for friends') : 'Not open yet';
+  $('#newGameBox').classList.toggle('closed', !open);
   $('#createLbl').textContent = open ? 'Go to your table' : 'Open table';
   paintLastGame();
 }
@@ -745,7 +766,7 @@ const SK = {
   lastGame: () => `<section class="lastgame sk-wrap" aria-busy="true" aria-label="Loading your last game"><span class="sk" style="width:140px;height:12px"></span><div class="lg-who"><span class="sk" style="width:84px;height:40px;border-radius:999px"></span><div style="flex:1;display:flex;flex-direction:column;gap:8px"><span class="sk" style="height:14px"></span><span class="sk" style="width:65%;height:12px"></span></div></div><span class="sk" style="height:50px;border-radius:14px"></span></section>`,
   rows: (n, h) => Array.from({ length: n }, (_, i) => `<li class="sk-row" aria-hidden="true" style="min-height:${h || 52}px"><span class="sk" style="width:36px;height:36px;border-radius:999px"></span><span class="sk" style="width:${[120, 90, 140, 100, 80, 110][i % 6]}px;height:14px"></span><span style="flex:1"></span><span class="sk" style="width:48px;height:14px"></span></li>`).join(''),
 };
-let lastGameSeen = false;
+var lastGameSeen = false;
 async function paintLastGame() {
   const box = $('#lastGameBox');
   if (!me || offline) { box.innerHTML = ''; return; }
@@ -753,10 +774,13 @@ async function paintLastGame() {
   const r = await send('mates', {}, true);
   if (r.ok) { lastGameSeen = !!r.list.length; store('lc-had-last', r.list.length ? '1' : ''); }
   if (!r.ok && box.querySelector('.sk-wrap')) box.innerHTML = '';
-  if (view !== 'home' || !r.ok || !r.list.length) { if (r.ok) box.innerHTML = ''; return; }
+  const place = (first) => { const ng = $('#newGameBox'); ng.classList.toggle('soft', first && !(last && last.mine)); if (first) ng.before(box); else ng.after(box); };
+  if (view !== 'home' || !r.ok || !r.list.length) { if (r.ok) { box.innerHTML = ''; place(false); } return; }
   const top = r.list[0].last, group = r.list.filter((m) => top - m.last < 3 * 3600_000).slice(0, 5);
   const here = new Set(last && last.players ? last.players : []);
-  if (group.every((m) => here.has(m.name))) { box.innerHTML = ''; return; }
+  if (group.every((m) => here.has(m.name))) { box.innerHTML = ''; place(false); return; }
+  place(true);
+  if (me) { $('#greet').textContent = 'Ready for a round?'; $('#greetSub').hidden = true; }
   const names = group.map((m) => m.name);
   box.innerHTML = `<section class="lastgame" aria-labelledby="lgT">
     <div class="lg-top"><h2 class="lg-h" id="lgT">Last game · ${esc(daysAgoText(top))}</h2>${group.some((m) => m.online) ? `<span style="font-size:13px;font-weight:700;color:var(--ok)">${group.filter((m) => m.online).length} online now</span>` : ''}</div>
@@ -791,18 +815,34 @@ function paintYou() {
       <button class="btn gold block" id="youSignIn" style="min-height:56px">Sign in or pick a username</button>
       <nav class="you-list" aria-label="More">${yRow('youCode', 'code', 'Join with a code', 'For a friend’s 4-letter code')}${yRow('youPractice', 'bot', 'Practice vs computer', 'Any time, even offline')}${yRow('youRules', 'book', 'How to play', '2-minute rules')}</nav>`;
   } else {
-    const how = me.protect === 'email' ? 'Signs in with an email code' : me.protect === 'pin' ? 'Signs in with a PIN' : 'Not protected yet';
+    const how = me.protect === 'email' ? 'Signs in with a code to your email' : me.protect === 'pin' ? 'Signs in with a PIN' : 'Not protected yet';
+    const pushOk = pushSupported(), pushOn = pushOk && Notification.permission === 'granted' && load('lc-push') === 'on';
+    const tog = (id, on, label) => `<button type="button" class="ytog" id="${id}" role="switch" aria-checked="${on}" aria-label="${label}"><i></i></button>`;
     box.innerHTML = `<div class="you-head">${avatarFor(me.name.toLowerCase(), me.name, { size: 'lg' })}<div><h1>${esc(me.name)}</h1><span>${how}</span></div></div>
-      <nav class="you-list" aria-label="You">
-        ${needsKeep() ? yRow('youEmail', 'mail', emailOn ? 'Add your email' : 'Pick a PIN', emailOn ? 'Sign in on any phone with a code' : 'So you can sign in on another phone', '<span class="ydot" aria-label="To do"></span>') : ''}
-        ${yRow('youFb', 'fb', 'Ideas & problems', fbUnread ? `${fbUnread} new repl${fbUnread === 1 ? 'y' : 'ies'}` : 'Tell the person who makes Last Card', fbUnread ? '<span class="ydot" aria-label="New"></span>' : '')}
-        ${yRow('youCode', 'code', 'Join with a code', 'For a friend’s 4-letter code')}
-        ${yRow('youPractice', 'bot', 'Practice vs computer', 'Any time, even offline')}
-        ${yRow('youRules', 'book', 'How to play', '2-minute rules')}
+      <div class="ystats" id="yStats" aria-busy="true">${['Wins', 'Games', 'Win rate', 'Rank'].map((l) => `<div class="ystat"><b><span class="sk" style="width:34px;height:20px"></span></b><span>${l}</span></div>`).join('')}</div>
+      ${needsKeep() ? `<div class="keep-card"><span class="t"><b>Keep @${esc(me.name)} yours</b><span>${emailOn ? 'Add your email to sign in on any phone.' : 'Pick a PIN to sign in on another phone.'}</span></span><button type="button" class="btn sm light" id="youEmail">${emailOn ? 'Add email' : 'Pick a PIN'}</button></div>` : ''}
+      <div class="you-list yset">
+        <div class="yrow"><b>Sounds</b>${tog('youSnd', Snd.on, 'Sounds')}</div>
+        ${pushOk ? `<div class="yrow"><span class="yt"><b>Turn alerts</b><span>When it’s your turn and the app is closed</span></span>${tog('youPush', pushOn, 'Turn alerts')}</div>` : ''}
+        ${yRow('youRules', 'book', 'How to play', '')}
+        ${yRow('youFb', 'fb', 'Ideas &amp; problems', fbUnread ? `${fbUnread} new repl${fbUnread === 1 ? 'y' : 'ies'}` : '', fbUnread ? '<span class="ydot" aria-label="New"></span>' : '')}
         ${me.admin ? yRow('youAdmin', 'adm', 'Admin', 'Tables, numbers, messages') : ''}
-      </nav>
-      <button class="btn block" id="youSwitch" style="min-height:52px">Switch to another name</button>`;
+      </div>
+      <button class="btn block yout" id="youSwitch">${LV_ICON.out.replace('width="22" height="22"', 'width="18" height="18"')}Sign out</button>`;
+    send('leaderboard', { game: 'all', period: 'all', limit: 1 }, true).then((r) => {
+      const el = $('#yStats'); if (!el || !r.ok) return;
+      const m = r.mine || { wins: 0, played: 0 };
+      const v = [m.wins || 0, m.played || 0, m.played ? Math.round((100 * m.wins) / m.played) + '%' : '–', m.rank ? '#' + m.rank : '–'];
+      el.removeAttribute('aria-busy');
+      el.querySelectorAll('.ystat b').forEach((b, i) => { b.textContent = v[i]; });
+    });
   }
+  const sn = $('#youSnd'); if (sn) sn.onclick = () => { Snd.on = !Snd.on; store('lc-sound', Snd.on ? 'on' : 'off'); sn.setAttribute('aria-checked', String(Snd.on)); $('#soundBtn').setAttribute('aria-pressed', String(Snd.on)); if (Snd.on) Snd.play('turn'); };
+  const pu = $('#youPush'); if (pu) pu.onclick = async () => {
+    if (pu.getAttribute('aria-checked') === 'true') { store('lc-push', 'off'); try { const reg = await navigator.serviceWorker.ready; const sub = await reg.pushManager.getSubscription(); if (sub) await sub.unsubscribe(); } catch (e) {} }
+    else if (!(await enablePush())) toast(Notification.permission === 'denied' ? 'Alerts are blocked in your browser settings for this site.' : 'Couldn’t turn on alerts.');
+    pu.setAttribute('aria-checked', String(Notification.permission === 'granted' && load('lc-push') === 'on'));
+  };
   const on = (id, fn) => { const el = $('#' + id); if (el) el.onclick = fn; };
   on('youSignIn', () => openSignIn());
   on('youEmail', () => openKeep('you'));
@@ -811,7 +851,7 @@ function paintYou() {
   on('youPractice', () => openPracticeSetup());
   on('youRules', () => { closeSheets(); $('#howto').hidden = false; });
   on('youAdmin', () => showAdmin());
-  on('youSwitch', async () => { await switchUser(); openSignIn(); });
+  on('youSwitch', async () => { await switchUser(); showHome(); });
 }
 $('#inviteBtn').onclick = () => needSignIn(async () => { if (await createTable('invite')) openInviteSheet(); });
 $('#waBtn').onclick = (e) => {
@@ -959,7 +999,7 @@ $('#createBtn').onclick = () => needSignIn(() => {
 // join a friend's table by code, with a preview of whose table it is before you go in
 let jsSeq = 0, jsInfo = null;
 $('#joinOpen').onclick = () => {
-  closeSheets(); $('#codeInp').value = ''; $('#jsRes').innerHTML = ''; $('#jsAct').innerHTML = ''; $('#codeInp').className = 'inp code-big'; jsInfo = null;
+  closeSheets(); $('#codeInp').value = ''; $('#jsRes').innerHTML = JOIN_HINT; $('#jsAct').innerHTML = ''; jsInfo = null; paintCode('');
   $('#joinSheet').hidden = false; setTimeout(() => $('#codeInp').focus(), 50);
 };
 const MISS_ICON = '<svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 9v4M12 17h.01M10.3 3.9L1.8 18a2 2 0 0 0 1.7 3h17a2 2 0 0 0 1.7-3L13.7 3.9a2 2 0 0 0-3.4 0z"/></svg>';
@@ -968,10 +1008,15 @@ function closedLine(c) {
   const mins = Math.max(1, Math.round(c.ago / 60000)), when = mins < 60 ? `${mins} min ago` : `${Math.round(mins / 60)} h ago`;
   return c.reason === 'idle' ? `It closed ${when} after nobody played for 10 minutes.` : `The game ended ${when}${c.winner ? `, and ${c.winner} won` : ''}.`;
 }
+const JOIN_HINT = '<p class="note" style="margin:0">You join as soon as the 4th letter is in.</p>';
+function paintCode(code, state) {
+  const box = $('#codeBox'); box.className = 'codebox ' + (state || '');
+  box.innerHTML = [0, 1, 2, 3].map((i) => `<span class="${code[i] ? '' : 'e'} ${i === code.length && !state ? 'cur' : ''}">${code[i] ? esc(code[i]) : '–'}</span>`).join('');
+}
 async function jsCheck() {
   const inp = $('#codeInp'); const code = inp.value;
-  jsInfo = null; $('#jsAct').innerHTML = ''; inp.className = 'inp code-big';
-  if (code.length < 4) { $('#jsRes').innerHTML = ''; return; }
+  jsInfo = null; $('#jsAct').innerHTML = ''; paintCode(code);
+  if (code.length < 4) { $('#jsRes').innerHTML = JOIN_HINT; return; }
   const seq = ++jsSeq;
   $('#jsRes').innerHTML = '<p class="note" style="margin:0">Looking for that table…</p>';
   const r = await send('peek', { code }, true);
@@ -979,19 +1024,22 @@ async function jsCheck() {
   if (!r.ok) { $('#jsRes').innerHTML = `<p class="err">${esc(r.error || 'Couldn’t check that code. Try again.')}</p>`; return; }
   if (!r.exists) {
     track('join_code_checked', { result: r.closed ? 'closed' : 'not_found' });
-    inp.className = 'inp code-big bad';
-    $('#jsRes').innerHTML = `<div class="js-miss">${MISS_ICON}<span class="t"><b>${r.closed ? `Table ${esc(code)} has closed` : `No open table called ${esc(code)}`}</b><span>${r.closed ? esc(closedLine(r.closed)) + ' Ask your friend for a new link.' : 'Check the letters with your friend. If their game ended, the table closed and they’ll need to send a new link.'}</span></span></div>`;
-    $('#jsAct').innerHTML = '<button type="button" class="btn block" id="jsNew" style="min-height:52px">Open my table instead</button>';
-    $('#jsNew').onclick = () => needSignIn(() => createTable('join_sheet'));
+    paintCode(code, 'bad');
+    $('#jsRes').innerHTML = `<p class="err" role="alert" style="margin:0">${r.closed ? `Table ${esc(code)} has closed. ${esc(closedLine(r.closed))} Ask your friend for a new link.` : `No table called ${esc(code)}. Check the letters with your friend; the table may have closed.`}</p>`;
+    $('#jsAct').innerHTML = '<button type="button" class="btn gold block" id="jsClear" style="min-height:52px">Clear and try again</button>';
+    $('#jsClear').onclick = () => { inp.value = ''; jsCheck(); inp.focus(); };
     return;
   }
   const i = r.info; jsInfo = i;
   track('join_code_checked', { result: i.full ? 'full' : 'found' });
-  inp.className = 'inp code-big ok';
+  paintCode(code, 'ok');
   const host = i.host || 'Someone';
   const st = i.status === 'lobby' ? 'in the lobby' : i.status === 'playing' ? `round ${i.round} is on` : 'between rounds';
   $('#jsRes').innerHTML = `<div class="js-found">${avatarFor(host.toLowerCase(), host)}<span class="t"><b>${esc(host)}’s table</b><span>${i.players.length} player${i.players.length === 1 ? '' : 's'} · ${st}${i.full ? ' · full' : ''}</span></span></div>`;
-  $('#jsAct').innerHTML = `<button type="submit" class="btn gold block" style="min-height:56px;font-size:17px" ${i.full ? 'disabled' : ''}>${i.full ? 'This table is full' : r.seated ? `Back to ${esc(host)}’s table` : `Join ${esc(host)}’s table`}</button>`;
+  if (i.full && !r.seated) { $('#jsAct').innerHTML = '<button type="button" class="btn block" disabled style="min-height:56px">This table is full</button>'; return; }
+  // found it: go straight in
+  $('#jsAct').innerHTML = `<button type="submit" class="btn gold block is-busy" style="min-height:56px;font-size:17px"><i class="spin" aria-hidden="true"></i><span>Joining ${esc(host)}’s table…</span></button>`;
+  setTimeout(() => { if (jsInfo === i && !$('#joinSheet').hidden) { closeSheets(); openTable(i.code, 'code'); } }, 450);
 }
 $('#codeInp').addEventListener('input', (e) => { e.target.value = e.target.value.toUpperCase().replace(/[^A-Z]/g, '').slice(0, 4); jsCheck(); });
 $('#joinForm').addEventListener('submit', (e) => {
@@ -1064,37 +1112,39 @@ function showInvite(info) {
   const status = info.status === 'lobby' ? 'waiting in the lobby' : live ? `round ${info.round} is on` : 'between rounds';
   const joinLabel = info.full ? 'This table is full' : info.approve ? (live ? `Ask ${host} to let you watch` : `Ask ${host} to let you in`) : live ? 'Watch now, join next round' : `Join ${host}’s table`;
   const joinNote = info.full ? '' : info.approve ? `${host} lets people in. They’ll see your request.` : live ? 'You’ll see the table, not anyone’s cards. You’re dealt in when this round ends.' : '';
-  const seatsShown = info.players.slice(0, info.full ? 8 : 7);
+  const there = info.players.length;
   body.innerHTML = `
     <a class="logo" href="/" style="flex-grow:0">Last <span>Card</span></a>
     <div class="inv-hero">
-      <p class="note" style="font-size:15px;color:var(--soft)">You’re invited to play Last Card</p>
-      <h1>${esc(host)}’s table</h1>
-      <span class="inv-code">${esc(info.code)}</span>
+      <p class="note" style="font-size:16px;color:var(--soft)">You’re invited to play</p>
+      <h1>${esc(host.charAt(0).toUpperCase() + host.slice(1))}’s table${info.full ? ' is full' : ''}</h1>
+      ${info.full ? `<p class="note" style="font-size:15px">All 10 seats are taken right now. Ask ${esc(host)} to tell you when one opens.</p>`
+        : `<div class="inv-who"><span class="stack-av" aria-hidden="true">${info.players.slice(0, 4).map((n) => avatarFor(n.toLowerCase(), n)).join('')}</span><span class="note">${there} there · ${esc(status)}</span></div>`}
     </div>
-    <section class="inv-seats" aria-labelledby="invAt">
-      <h2 id="invAt">At the table · ${info.players.length}</h2>
-      <ul>${seatsShown.map((n) => `<li>${avatarFor(n.toLowerCase(), n)}<span class="nm">${esc(n)}</span><em>${n === host ? 'Host' : ''}</em></li>`).join('')}${info.full ? '' : `<li class="you"><span class="av openseat">${me ? esc(me.name[0].toUpperCase()) : '?'}</span><span class="nm">You</span><em>${live ? 'Next round' : 'Joining'}</em></li>`}</ul>
-      <p class="inv-status">${esc(status[0].toUpperCase() + status.slice(1))}</p>
-    </section>
-    <div class="inv-foot">
-      ${me ? `<div class="idchip">${avatarFor(me.name.toLowerCase(), me.name, { size: 'sm' })}<span class="tx">Joining as<b>${esc(me.name)}</b></span><button class="linkbtn" id="invSwitch">Not you?</button></div>` : ''}
-      <button class="btn gold block" id="invJoin" style="min-height:58px;font-size:18px" ${info.full ? 'disabled' : ''}>${esc(joinLabel)}</button>
-      ${joinNote ? `<p class="note" style="text-align:center">${esc(joinNote)}</p>` : ''}
+    <section class="card-box inv-box">
+      ${info.full ? `<button class="btn gold block" id="invMine" style="min-height:56px;font-size:17px">Open your own table</button>`
+        : `${me ? `<div class="idchip">${avatarFor(me.name.toLowerCase(), me.name, { size: 'sm' })}<span class="tx">Joining as<b>${esc(me.name)}</b></span><button class="linkbtn" id="invSwitch">Not you?</button></div>
+      <button class="btn gold block" id="invJoin" style="min-height:56px;font-size:17px">${esc(joinLabel)}</button>` : '<div id="invAuthSlot"></div>'}
+      ${joinNote ? `<p class="note" style="text-align:center;margin:0">${esc(joinNote)}</p>` : ''}`}
       <p class="err" id="invErr" role="alert"></p>
-      <button class="linkbtn" id="invOwn" style="align-self:center;color:var(--soft)">Not now, go to home</button>
-    </div>`;
+    </section>
+    <button class="btn inv-not" id="invOwn">Not now · go to Home</button>`;
   rememberInvite(info);
   $('#invOwn').onclick = () => { track('invite_dismissed', { table_code: info.code }); showHome(); };
+  const im = $('#invMine'); if (im) im.onclick = () => { showHome(); needSignIn(() => createTable('full_page')); };
   const sw = $('#invSwitch'); if (sw) sw.onclick = async () => { await switchUser(); };
-  $('#invJoin').onclick = () => needSignIn(async () => {
-    const r = await withBusy($('#invJoin'), 'Joining…', () => send('join', { code: info.code, via: joinVia }, true));
+  const doJoin = async () => {
+    const btn = $('#invJoin') || $('#siGo');
+    const r = await withBusy(btn, 'Joining…', () => send('join', { code: info.code, via: joinVia }, true));
     if (r.busy) return;
     if (r.ok) { clearInvite(); enterGame(info.code); }
     else if (r.waiting) showWaiting(info, r.host);
-    else if (r.needLogin) { me = null; openSignIn(() => $('#invJoin').click()); }
+    else if (r.needLogin) { me = null; openSignIn(doJoin); }
     else if ($('#invErr')) $('#invErr').textContent = r.error || 'Couldn’t join. Try again.';
-  });
+  };
+  const ij = $('#invJoin'); if (ij) ij.onclick = () => needSignIn(doJoin);
+  // signed out: pick a username right here; joining follows straight after
+  if (!me && !info.full) { afterSignIn = doJoin; authJoinLabel = joinLabel; resetAuth(); $('#invAuthSlot').appendChild($('#siForm')); renderAuth(); }
 }
 
 // waiting for the host to let you in
@@ -1131,6 +1181,7 @@ socket.on('declined', (m) => {
 const ONDOT = '<i class="ondot" title="Online now"></i><span class="sr"> (online now)</span>';
 async function showBoard(from) {
   boardFrom = from || 'home'; show('board');
+  $('#board').classList.toggle('from-tab', boardFrom === 'home');
   if (boardFrom === 'home') setHash('leaderboard');
   $$('#lbPeriod button').forEach((b) => b.setAttribute('aria-pressed', String(b.dataset.period === boardPeriod)));
   $('#lbRows').innerHTML = SK.rows(8, 56); $('#lbRows').setAttribute('aria-busy', 'true');
@@ -1142,12 +1193,12 @@ async function showBoard(from) {
   $('#lbGames').hidden = Object.keys(games).length <= 2;
   $('#lbGames').innerHTML = Object.entries(games).map(([k, v]) => `<button data-g="${esc(k)}" aria-pressed="${k === r.game}">${esc(v)}</button>`).join('');
   const pct = (x) => (x.played ? Math.round((100 * x.wins) / x.played) : 0) + '%';
-  const nm = (x) => esc(x.name) + (x.me ? ' (you)' : '') + (x.online && !x.me ? ONDOT : '');
+  const nm = (x) => (x.me ? 'You' : esc(x.name)) + (x.online && !x.me ? ONDOT : '');
   const top = r.rows.slice(0, 3);
   const order = top.length === 3 && !isWide() ? [1, 0, 2] : top.map((_, i) => i);
   $('#podium').innerHTML = order.map((i) => {
     const x = top[i];
-    return `<div class="pod p${i + 1}"><span class="rkn">${i + 1}</span>${avatarFor(x.name.toLowerCase(), x.name, { size: i === 0 ? 'md' : '', online: x.online || undefined })}<span class="nm">${nm(x)}</span><span class="dnm"><b>${nm(x)}</b><small>${x.played} games · ${pct(x)} won</small></span><span class="dw">${x.wins}</span><div class="blk"><b>${x.wins}</b><small>win${x.wins === 1 ? '' : 's'}</small></div></div>`;
+    return `<div class="pod p${i + 1}"><span class="rkn">${i + 1}</span>${avatarFor(x.name.toLowerCase(), x.name, { size: i === 0 ? 'md' : '', online: x.online || undefined })}<span class="nm">${nm(x)}</span><span class="dnm"><b>${nm(x)}</b><small>${x.played} games · ${pct(x)} won</small></span><span class="dw">${x.wins}</span><div class="blk"><span class="pk">#${i + 1}</span><b>${x.wins}</b><small>win${x.wins === 1 ? '' : 's'} · ${pct(x)}</small></div></div>`;
   }).join('');
   const row = (x) => `<span class="rk">${x.rank}</span><span class="nm"><b>${nm(x)}</b><small>${x.played} game${x.played === 1 ? '' : 's'} · ${pct(x)} won</small></span><span class="w">${x.wins}</span><span class="xc">${x.played}</span><span class="xc">${pct(x)}</span><span class="xc last">${ago(x.last)}</span>`;
   const rest = isWide() ? r.rows : r.rows.slice(3);
@@ -1182,6 +1233,7 @@ async function goHomeKeepSeat(why) {
   if (last) toast('Your seat is saved. Tap Rejoin to go back.');
 }
 $('#menuBtn').onclick = () => { closeSheets(); menuOpen = null; renderMenu(); $('#menu').hidden = false; };
+$('#gTtl').onclick = () => { if (G && !G.admin) $('#menuBtn').click(); };
 $('#menuHome').onclick = goHomeKeepSeat;
 $('#menuBoard').onclick = () => { closeSheets(); showBoard('game'); };
 async function leaveNow() { closeSheets(); hideIdle(); const code = curCode; curCode = null; G = null; last = null; await send('leave', {}, true); toast('You left table ' + code); showHome(); }
@@ -1213,11 +1265,13 @@ function openLeave() {
         ${others.length ? `<li>${LV_ICON.ok}The others ${G.status === 'lobby' ? 'can still play' : 'keep playing'} without you.</li>` : `<li>${LV_ICON.ok}You’re the only one here, so the table closes.</li>`}
         ${others.length ? `<li>${LV_ICON.ok}Changed your mind? The same link brings you back while the table is open.</li>` : ''}
       </ul>
-      <div style="display:grid;grid-template-columns:1fr 1fr;gap:10px"><button class="btn" data-close="leaveSheet" style="min-height:54px">Stay</button><button class="btn leave-red" id="lvGo" style="min-height:54px">Leave</button></div>${hostLine}`;
+      <div style="display:grid;grid-template-columns:1fr 1fr;gap:10px"><button class="btn" data-close="leaveSheet" style="min-height:54px">Stay</button><button class="btn leave-red" id="lvGo" style="min-height:54px">Leave</button></div>${hostLine}
+      ${isHost() && others.length && G.status === 'over' ? '<button class="linkbtn" id="endBtn" style="align-self:center;min-height:44px;color:var(--soft)">End the game for everyone</button>' : ''}`;
   }
   $('#leaveSheet').hidden = false;
   const go = $('#lvGo'); if (go) go.onclick = leaveNow;
   const br = $('#lvBreak'); if (br) br.onclick = () => goHomeKeepSeat('break');
+  const eb = $('#leaveCard #endBtn'); if (eb) wireEnd(eb);
   setTimeout(() => { const f = $('#leaveCard .lv-opt, #leaveCard [data-close]'); if (f) f.focus({ preventScroll: true }); }, 0);
 }
 $('#menuLeave').onclick = openLeave;
@@ -1306,7 +1360,7 @@ function chatPeekHTML() {
   const text = last ? `<b>${esc(last.by === (G && G.me) ? 'You' : chatName(last))}:</b> ${esc(last.text)}` : 'One more round? Ask the table';
   return `<button class="chatpeek" id="overChat" aria-label="Open chat">${ICON_CHAT}<span class="tx">${text}</span><span class="go">Chat${unread ? ` <i>${unread > 9 ? '9+' : unread}</i>` : ''}</span></button>`;
 }
-function refreshPeek() { const p = $('#overChat'); if (p) { p.outerHTML = chatPeekHTML(); const q = $('#overChat'); if (q) q.onclick = openChat; } }
+function refreshPeek() { const p = $('#overChatN'); if (p) p.textContent = 'Chat' + (unread ? ' · ' + (unread > 9 ? '9+' : unread) : ''); }
 $('#chatClose').onclick = () => $('#chat').classList.remove('open');
 $('#chatForm').addEventListener('submit', async (e) => {
   e.preventDefault();
@@ -1367,7 +1421,7 @@ function render() {
   if (G.practice) {
     $('#gCode').textContent = 'Practice';
     const n = G.players.length - 1;
-    $('#gSub').textContent = `vs ${n} computer${n === 1 ? '' : 's'} · ${G.practice.level[0].toUpperCase() + G.practice.level.slice(1)} · round ${G.round || 1}`;
+    $('#gSub').textContent = `vs ${n} computer${n === 1 ? '' : 's'} · ${G.practice.level[0].toUpperCase() + G.practice.level.slice(1)}`;
     renderTable(); renderWatchers(); renderRequests();
     if (!$('#menu').hidden) renderMenu();
     coachUpdate();
@@ -1380,7 +1434,9 @@ function render() {
     return;
   }
   renderWatchers(); renderRequests();
-  $('#gSub').textContent = G.status === 'lobby' ? 'Lobby · ' + (isHost() ? 'you’re the host' : 'hosted by ' + nameOf(G.host)) : 'Round ' + (G.round || 1) + ' · ' + (st.stack ? 'stacking on' : 'no stacking') + (st.drawUntil ? ' · draw until you can play' : '');
+  const hn = nameOf(G.host);
+  $('#gCode').textContent = (hn.charAt(0).toUpperCase() + hn.slice(1)) + '’s table';
+  $('#gSub').innerHTML = esc(G.status === 'lobby' ? 'Lobby · ' + (isHost() ? 'you’re the host' : 'hosted by ' + hn) : G.status === 'over' ? 'Round ' + (G.round || 1) + ' is over' : 'Round ' + (G.round || 1) + ' · ' + (st.stack ? 'Stacking on' : 'No stacking') + (st.drawUntil ? ' · Draw until you can play' : '')) + (G.status === 'playing' ? ' <span class="info" aria-hidden="true">i</span>' : '');
   if (G.status === 'lobby') renderLobby(); else renderTable();
   if (!$('#menu').hidden) renderMenu();
   $$('#rules [data-set]').forEach((b) => b.setAttribute('aria-pressed', String(!!st[b.dataset.set])));
@@ -1394,48 +1450,70 @@ function hostWaitHTML(what) {
   return isOnline(G.host) ? `<p class="note">Waiting for <b style="color:var(--ink)">${hn}</b> (host) to ${what}</p>`
     : `<p class="note">${hn} (host) looks offline.</p><button class="btn gold" data-claim="1">Take over as host</button>`;
 }
+const QR_IC = '<svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="3" y="3" width="7" height="7"/><rect x="14" y="3" width="7" height="7"/><rect x="3" y="14" width="7" height="7"/><path d="M14 14h3v3M21 14v7h-7"/></svg>';
+const WA_IC = '<svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M21 12a8.5 8.5 0 0 1-12.6 7.4L3 21l1.6-5.2A8.5 8.5 0 1 1 21 12z"/></svg>';
+const COPY_IC = '<svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="9" y="9" width="12" height="12" rx="2"/><path d="M5 15H4a1 1 0 0 1-1-1V4a1 1 0 0 1 1-1h10a1 1 0 0 1 1 1v1"/></svg>';
 function renderLobby() {
-  const ps = G.players, st = G.settings || {}, host = isHost();
-  const ruleText = `${st.stack ? 'stacking +2/+4 on' : 'no stacking'} · ${st.drawUntil ? 'draw until you can play' : 'draw one card'}`;
+  const ps = G.players, st = G.settings || {}, host = isHost(), alone = ps.length < 2;
+  const ruleText = `House rules: ${st.stack ? 'stacking +2/+4' : 'no stacking'} · ${st.drawUntil ? 'draw until you can play' : 'draw one card'}`;
+  const link = inviteLink(), short = link.replace(/^https?:\/\//, '');
+  const codeB = `<b class="lb-code">${esc(G.code)}</b>`;
+  const rows = `<ul class="plist">${ps.map((p) => `<li>${av(p.id, '', true)}<span class="nm">${p.id === G.me ? 'You' : esc(p.name)}</span><span class="tag">${p.id === G.host ? 'Host' : p.online ? (p.signedIn ? 'Ready' : 'Not signed in') : 'Away'}</span></li>`).join('')}</ul>${arrivalsHTML()}`;
+  const table = `<section aria-labelledby="plh" class="lb-sec"><p class="eyebrow" id="plh">At the table · ${ps.length}</p>${rows}</section>`;
+  const qrBox = `<div class="is-qr lb-qr" id="lbQr" hidden><img alt="QR code for your link" src="/qr.svg?u=${encodeURIComponent(link)}"><p class="note" style="margin:0">Friends in the room can point their camera here.</p></div>`;
+  let top;
+  if (host && alone) {
+    top = `<section class="card-box gold-box lb-send" aria-labelledby="invh">
+        <h2 id="invh">Send your link</h2>
+        <a class="btn lb-wa" id="lbWa" href="${waHref(shareText(nameOf(G.host), link))}" target="_blank" rel="noopener">${WA_IC}Send on WhatsApp</a>
+        <div class="lb-row2"><button class="btn lb-o" id="copyBtn">${COPY_IC}<span>Copy ${esc(short)}</span></button><button class="btn lb-o" id="qrBtn" aria-label="QR code" aria-expanded="false">${QR_IC}</button></div>
+        ${qrBox}
+        <p class="note" style="margin:0">Or they type code ${codeB} in Join with code.</p>
+      </section>${table}`;
+  } else if (host) {
+    top = `${table}<section class="card-box lb-more" aria-labelledby="invh">
+        <div class="lb-head"><h2 id="invh">Invite more</h2><span class="note">Code ${codeB} · or share link</span></div>
+        <div class="lb-row3"><a class="btn lb-o" id="lbWa" href="${waHref(shareText(nameOf(G.host), link))}" target="_blank" rel="noopener">${WA_IC}WhatsApp</a><button class="btn lb-o" id="copyBtn">${COPY_IC}Copy link</button><button class="btn lb-o" id="qrBtn" aria-label="QR code" aria-expanded="false">${QR_IC}</button></div>
+        ${qrBox}
+      </section>`;
+  } else {
+    const hostOn = isOnline(G.host);
+    top = `<section class="card-box lb-wait" role="status">
+        <span class="stack-av lb-avs" aria-hidden="true">${ps.slice(0, 5).map((p) => av(p.id, '')).join('')}</span>
+        <h2>${hostOn ? `Waiting for ${esc(nameOf(G.host))} to deal` : `${esc(nameOf(G.host))} looks offline`}</h2>
+        <p class="note" style="margin:0">${hostOn ? 'You’re in. Cards come as soon as the host deals.' : 'You can take over as host and deal the cards yourself.'}</p>
+        ${hostOn ? '' : '<button class="btn gold" data-claim="1">Take over as host</button>'}
+      </section>${table}`;
+  }
   $('#gMain').innerHTML = `
-    <div class="lobby">
-      <section class="card-box gold-box invite-card" aria-labelledby="invh" style="padding:16px;border-radius:20px">
-        <h2 id="invh">${ps.length < 2 ? 'Invite your friends' : 'Invite more'}</h2>
-        <div class="lk-row"><div class="mt-link"><span>${esc(inviteLink().replace(/^https?:\/\//, ''))}</span></div><button class="btn" id="copyBtn" style="flex:0 0 auto">Copy</button></div>
-        <button class="btn gold block" id="shareBtn" style="min-height:52px">${ICON.share}Invite friends</button>
-        ${arrivalsHTML()}
-      </section>
-      <section aria-labelledby="plh" style="display:flex;flex-direction:column;gap:8px">
-        <h2 id="plh" style="font-size:18px">At the table · ${ps.length} of 10</h2>
-        <ul class="plist">${ps.map((p) => `<li>${av(p.id, '', true)}<span class="nm">${esc(p.name)}${p.id === G.me ? ' (you)' : ''}</span><span class="tag">${p.id === G.host ? 'Host' : p.online ? (p.signedIn ? 'Ready' : 'Not signed in') : 'Away'}</span></li>`).join('')}</ul>
-      </section>
-    </div>
+    <div class="lobby">${top}</div>
     <div class="dealbar">
-      <div class="dealrules"><svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" aria-hidden="true"><path d="M4 6h16M4 12h10M4 18h7"/></svg><span>${esc(ruleText[0].toUpperCase() + ruleText.slice(1))}</span>${host ? '<button class="linkbtn" id="rulesBtn">Change rules</button>' : ''}</div>
-      ${host ? `<p class="note">${ps.length < 2 ? 'You need at least 2 players to deal.' : 'Anyone who joins later is dealt in next round.'}</p><button class="btn gold" id="startBtn" ${ps.length < 2 ? 'disabled' : ''}>${ps.length < 2 ? 'Waiting for players' : `Deal cards · ${ps.length} players`}</button>` : hostWaitHTML('deal the cards')}
+      <p class="note lb-rules">${esc(ruleText)}${host ? ' · <button class="linkbtn" id="rulesBtn">Change</button>' : ''}</p>
+      ${host ? `${alone ? '' : '<p class="note lb-rules">Anyone who joins later is dealt in next round.</p>'}<button class="btn ${alone ? 'lb-dis' : 'gold'}" id="startBtn" ${alone ? 'aria-disabled="true"' : ''}>${alone ? 'Deal cards · needs 1 more player' : `Deal cards · ${ps.length} players`}</button>`
+        : `<button class="btn lb-o" id="shareBtn">${WA_IC}Invite more</button>`}
     </div>`;
-  $('#shareBtn').onclick = () => openInviteSheet();
-  $('#copyBtn').onclick = () => { track('invite_shared', { method: 'copy', from: 'lobby' }); copyLink(inviteLink()); };
+  const sh = $('#shareBtn'); if (sh) sh.onclick = () => openInviteSheet();
+  const cb = $('#copyBtn'); if (cb) cb.onclick = () => { track('invite_shared', { method: 'copy', from: 'lobby' }); copyLink(link); };
+  const wa = $('#lbWa'); if (wa) wa.onclick = () => track('invite_shared', { method: 'whatsapp', from: 'lobby' });
+  const qb = $('#qrBtn'); if (qb) qb.onclick = () => { const q = $('#lbQr'); q.hidden = !q.hidden; qb.setAttribute('aria-expanded', String(!q.hidden)); };
   const rb = $('#rulesBtn'); if (rb) rb.onclick = () => { closeSheets(); $('#rules').hidden = false; };
-  const sb = $('#startBtn'); if (sb) sb.onclick = () => send('start');
+  const sb = $('#startBtn'); if (sb) sb.onclick = () => { if (G.players.length < 2) { toast('Send your link first. You need one more player to deal.'); return; } send('start'); };
   wireClaim();
 }
 // ---------- ready-up: everyone taps in, the round deals itself ----------
 let readyTick = null, clockSkew = 0;
 function readyStatus() {
   const ready = G.ready || [], n = ready.length, all = G.players.filter((p) => p.online).length;
-  if (G.dealAt) { const s = Math.max(0, Math.ceil((G.dealAt - (Date.now() + clockSkew)) / 1000)); return { t: s > 0 ? `Dealing in ${s}s` : 'Dealing…', hot: true }; }
+  if (G.dealAt) { const s = Math.max(0, Math.ceil((G.dealAt - (Date.now() + clockSkew)) / 1000)); return { t: s > 0 ? `${n} of ${all} in · deals in 0:${String(s).padStart(2, '0')}` : 'Dealing…', hot: true }; }
   if (n >= 1) return { t: `${n} of ${all} in · needs 2`, hot: false };
   return { t: 'Tap in for the next round', hot: false };
 }
 function readyHTML() {
   const ready = new Set(G.ready || []), mine = ready.has(G.me), st = readyStatus();
-  const ppl = G.players.slice(0, 8).map((p) => `<span class="rd-p ${ready.has(p.id) ? 'in' : ''} ${p.online ? '' : 'off'}">${av(p.id, 'sm')}${ready.has(p.id) ? '<i class="rd-tick" aria-label="in"><svg width="11" height="11" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="4" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M5 12l5 5 9-10"/></svg></i>' : ''}<em>${p.id === G.me ? 'You' : esc(p.name)}</em></span>`).join('');
-  return `<section class="ready-box" aria-labelledby="rdT">
-    <div class="rd-top"><h3 id="rdT">Round ${(G.round || 1) + 1}</h3><span id="rdStatus" class="${st.hot ? 'hot' : ''}" role="status">${esc(st.t)}</span></div>
-    <div class="rd-ppl">${ppl}</div>
-    <button class="btn ${mine ? 'rd-on' : 'gold'} block" id="readyBtn" style="min-height:56px;font-size:17px" aria-pressed="${mine}">${mine ? 'You’re in · tap to wait' : 'I’m in, deal me'}</button>
-    ${isHost() && G.players.length >= 2 ? '<button class="linkbtn" id="nextBtn" style="align-self:center;color:var(--soft)">Deal now without waiting</button>' : ''}
+  const ppl = G.players.slice(0, 7).map((p) => `<span class="rd-p ${ready.has(p.id) ? 'in' : ''} ${p.online ? '' : 'off'}" title="${p.id === G.me ? 'You' : esc(p.name)}${ready.has(p.id) ? ' · in' : ''}">${av(p.id, 'sm')}${ready.has(p.id) ? '<i class="rd-tick" aria-hidden="true"><svg width="11" height="11" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="4" stroke-linecap="round" stroke-linejoin="round"><path d="M5 12l5 5 9-10"/></svg></i>' : ''}</span>`).join('');
+  return `<section class="ready-box" aria-label="Next round">
+    <div class="rd-row"><div class="rd-ppl">${ppl}</div><span id="rdStatus" class="${st.hot ? 'hot' : ''}" role="status">${esc(st.t)}</span></div>
+    <button class="btn ${mine ? 'rd-on' : 'gold'} block ov-go" id="readyBtn" aria-pressed="${mine}">${mine ? 'You’re in · tap to wait' : 'I’m in, deal me'}</button>
   </section>`;
 }
 function startReadyTick() {
@@ -1519,7 +1597,9 @@ function openKeep(from) {
 }
 
 function wireOver() {
-  maybeAskAfterRound();
+  const ob = $('#overBoard'); if (ob) ob.onclick = () => showBoard('game');
+  const oc = $('#overChat'); if (oc) oc.onclick = openChat;
+  const po = $('#prOpen'); if (po) po.onclick = () => { endPractice(); showHome(); needSignIn(() => createTable('practice')); };
   const ko = $('#keepOpen'); if (ko) ko.onclick = () => openKeep('round_over');
   const rb = $('#readyBtn'); if (rb) rb.onclick = () => { const on = !(G.ready || []).includes(G.me); send('ready', { on }); };
   startReadyTick();
@@ -1646,42 +1726,52 @@ function seatsHTML() {
   const tags = row.map((u) => {
     const isCur = playing && u === curU, c = count(u), off = !isOnline(u), me = u === G.me;
     let sub = c === 1 ? 'Last card!' : c + ' cards', cls = c === 1 ? 'warn' : '';
-    if (me) { sub = isCur ? 'Your turn' : c === 1 ? 'Last card!' : c + ' cards'; cls = isCur ? 'now' : c === 1 ? 'warn' : ''; }
+    if (me) { if (isCur) { sub = 'Your turn'; cls = 'now'; } }
     else if (isCur) {
-      if (G.practice) sub = 'Thinking…';
-      else if (off && G.skipAt) sub = 'Skips in <span id="skipClock">0:' + String(skipLeft()).padStart(2, '0') + '</span>';
-      else sub = 'Playing · <span id="turnClock">' + clockText(turnLeft()) + '</span>';
+      if (G.practice) sub = 'thinking…';
+      else if (off && G.skipAt) sub = 'skips in <span id="skipClock">0:' + String(skipLeft()).padStart(2, '0') + '</span>';
+      else sub = 'playing';
       cls = off ? 'warn' : 'now';
-    } else if (off) { sub = 'Offline'; cls = 'warn'; }
-    else if (playing && u === nextU && n > 2) sub = 'next';
+    } else if (off && !G.practice) { sub = 'offline'; cls = 'warn'; }
+    else if (playing && u === nextU) { sub = 'next'; cls = c === 1 ? 'warn' : ''; }
     const aria = `${me ? 'You' : esc(nameOf(u))}, ${c} card${c === 1 ? '' : 's'}${isCur ? ', playing now' : ''}${off && !me ? ', offline' : ''}`;
     return `<li class="t2-tag ${isCur ? 'cur' : ''} ${off && !me ? 'off' : ''} ${me ? 'me' : ''}" data-u="${esc(u)}" aria-label="${aria}"${isCur ? ' aria-current="true"' : ''}><span class="qavw">${av(u, '', false)}<span class="qct ${c === 1 ? 'one' : ''}" aria-hidden="true">${c}</span></span><span class="t2-who"><b>${me ? 'You' : esc(nameOf(u))}</b><span class="t2-sub ${cls}" aria-hidden="true">${sub}</span></span></li>`;
   }).join('');
   const cols = row.length === 4 ? 'c4' : row.length === 2 ? 'c2' : '';
-  return `<section class="t2-seats ${row.length > 6 ? 'many' : ''}" aria-label="Turn order">
-    <div class="t2-lbl"><span>Up next <svg width="14" height="10" viewBox="0 0 16 10" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M1 5h13M10 1l4 4-4 4"/></svg></span>${revTag ? '<span class="t2-rev">⇄ Order reversed</span>' : ''}</div>
+  return `<section class="t2-seats ${row.length > 6 ? 'many' : ''}" aria-label="Seats, in play order">
+    <div class="t2-lbl"><span>Play order <svg width="14" height="10" viewBox="0 0 16 10" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M1 5h13M10 1l4 4-4 4"/></svg></span>${revTag ? '<span class="t2-rev">⇄ Order reversed</span>' : ''}</div>
     <ol class="t2-grid ${cols} ${flipRing ? 'flip' : ''}">${tags}</ol>
   </section>`;
+}
+// the newest log line, if it says you were caught without calling Last card
+function caughtNow() {
+  const lg = (G.log || []).slice(-1)[0];
+  return !!(lg && lg.kind === 'catch' && lg.msg.includes('caught {{' + G.me + '}}'));
 }
 function turnBoxText(myTurn, seated) {
   const curU = G.order[G.turn], playing = G.status === 'playing', hand = G.hand || [];
   const R = { discard: [G.top], color: G.color, pending: G.pending };
   if (G.status === 'over') return { title: G.winner === G.me ? 'You win!' : nameOf(G.winner) + ' wins!', hint: '' };
   if (myTurn) {
-    if (G.pending > 0) return { title: 'Stack or take ' + G.pending, hint: `Play a ${cv(G.top) === 'D' ? '+2 or +4' : '+4'} to pass it on, or take ${G.pending} cards.` };
+    if (G.pending > 0) return { title: '+' + G.pending + ' stacked on you', hint: `Play a ${cv(G.top) === 'D' ? '+2 or +4' : '+4'} to pass it on, or take ${G.pending} from the deck.`, urgent: true };
     if (G.drew) {
       const ok = hand.length && canPlay(hand[hand.length - 1], R);
-      return ok ? { title: 'Play it or keep it', hint: 'You can only play the card you just drew.' } : { title: 'No match', hint: 'The card you drew doesn’t match. Keep it to end your turn.' };
+      return ok ? { title: 'Play it or keep it', hint: 'Only the card you just drew can go now.' } : { title: 'No match', hint: 'The card you drew doesn’t match. Keep it to end your turn.' };
     }
-    if (hand.length === 2 && armedCall) return { title: 'Your turn', hint: 'Called. Now play a card.' };
-    return { title: 'Your turn', hint: 'Tap a raised card to play it, or draw.' };
+    if (hand.length === 2) return { title: 'Your turn', hint: armedCall ? 'Called. Now play a card.' : 'Call Last card first, then play.' };
+    const lg = (G.log || []).slice(-1)[0];
+    if (G.order.length === 2 && lg && /goes again|is skipped/.test(lg.msg) && lg.msg.startsWith('{{' + G.me + '}}')) return { title: 'Your turn', hint: 'With two players, Skip and Reverse give you another turn.' };
+    return { title: 'Your turn', hint: 'Match the colour or number.' };
   }
   if (!playing) return { title: '', hint: '' };
+  if (seated && caughtNow()) return { title: 'Caught! +2 cards', hint: 'You played your second-last card without calling Last card. Tap it before you play next time.', urgent: true };
   const n = G.order.length, step = G.dir === -1 ? -1 : 1;
   let place = 0; for (let i = 1; i < n; i++) if (G.order[mod(G.turn + i * step, n)] === G.me) { place = i; break; }
   const title = !seated ? nameOf(curU) + '’s turn' : place === 1 ? 'You’re next' : 'You’re ' + ORD(place) + ' in line';
   let hint = G.pending > 0 ? `${nameOf(curU)} must stack or take ${G.pending}.` : G.practice ? `${nameOf(curU)} is thinking…` : `${nameOf(curU)} is playing.`;
   if (!G.practice && !isOnline(curU)) hint = G.skipAt ? `${nameOf(curU)}’s signal dropped. We’ll hold the turn, then skip them.` : `${nameOf(curU)} seems to be offline.`;
+  else if (seated && hand.length === 1) hint = 'One card to go. Play it on your turn to win.';
+  else { const one = G.order.find((u) => u !== curU && u !== G.me && count(u) === 1); if (one) hint += ` ${nameOf(one)} has one card left.`; }
   return { title, hint };
 }
 // what can go on the pile right now: "Blue or 4", "Blue to match" after a Wild, "+2 or +4 only" during a stack
@@ -1692,48 +1782,86 @@ function matchHint() {
   if (v === 'W' || v === 'F') return COLORS[G.color] + ' to match';
   return COLORS[G.color] + ' or ' + ({ S: 'Skip', R: 'Reverse', D: '+2' }[v] || label(G.top));
 }
+// the last few moves, newest last and brightest
+function feedLines(k) {
+  return (G.log || []).slice(-k).map((lg) => fmt(lg.msg.replace(/^(\{\{[^}]+\}\}) draws (\d+)$/, '$1 took $2'))
+    .replace(/ · play now goes (anti)?clockwise/, ' · order reversed')
+    .replace(/ without a Last card call · \+2 cards$/, ' · +2 cards'));
+}
+function tableScale() { const h = window.innerHeight; return h < 700 ? 0.7 : h < 780 ? 0.82 : G.order.length > 4 ? 0.88 : 1; }
+function ringHTMLTurn(busy) {
+  const left = turnLeft(), rc = left <= 5 ? '#ff6b6b' : left <= 15 ? '#ff9a52' : 'var(--ink)';
+  return `<span class="t2-ring" id="turnRing" style="--p:${Math.round(100 * left / IDLE_SKIP_S)};--rc:${rc};color:${rc}" ${busy ? 'hidden' : ''}><b id="turnSec" aria-label="${left} seconds left">${left}</b></span><span class="t2-clock" id="turnBusy" ${busy ? '' : 'hidden'}><i class="spin" aria-hidden="true"></i>Sending…</span>`;
+}
 function renderPhoneTable({ prevScroll, seated, hand, myTurn, R }) {
-  const top = G.top, cur = CVAR[G.color] || 'transparent', playing = G.status === 'playing';
-  const cw = window.innerHeight < 760 ? 88 : 100, dw = cw - 16;
+  const top = G.top, playing = G.status === 'playing';
+  const k = tableScale(), P = Math.round(104 * k), D = Math.round(84 * k), small = k < 0.75;
   const fresh = lastTopV !== G.v;
   const tb = turnBoxText(myTurn, seated);
   const busy = pendingPlay && pendingPlay.v === G.v;
+  const take = myTurn && G.pending > 0, keep = myTurn && G.drew;
+  const dlabel = take ? `Take ${G.pending}` : keep ? 'Keep it' : small ? `Draw · ${G.deckCount}` : `Draw · ${G.deckCount} left`;
+  const over = G.status === 'over' && !G.admin && overReady();
+  const feed = feedLines(over ? 1 : small ? 1 : window.innerHeight >= 830 ? 3 : 2);
   $('#gMain').innerHTML = `
-    ${seatsHTML()}
-    <div class="center t2-mid">
-      <div class="piles">
+    ${over ? '' : seatsHTML()}
+    <div class="center t2-mid ${over ? 'won' : ''}">
+      ${over ? '' : `<div class="piles">
         <div class="pilecol">
-          <button class="drawpile ${myTurn && !G.drew ? 'can' : ''}" id="drawPile" aria-label="Draw a card, ${G.deckCount} left" style="width:${dw + 6}px;height:${Math.round(dw * 1.52) + 6}px">${backHTML(dw, 'shadow')}${backHTML(dw)}</button>
-          <span class="pilelbl ${myTurn && !G.drew ? 'go' : ''}">Draw · ${G.deckCount}</span>
+          <button class="drawpile ${myTurn && !G.drew ? 'can' : ''}" id="drawPile" aria-label="Draw a card, ${G.deckCount} left" style="width:${D + 6}px;height:${Math.round(D * 1.52) + 6}px">${backHTML(D, 'shadow')}${backHTML(D)}</button>
+          ${seated && playing ? `<button class="drawbtn ${take ? 'take' : keep ? 'keep' : ''}" id="drawBtn" data-a="${keep ? 'pass' : 'draw'}" ${myTurn ? '' : 'disabled'}><i class="spin" aria-hidden="true"></i><span>${dlabel}</span></button>` : `<span class="pilelbl">${G.deckCount} left</span>`}
         </div>
         <div class="pilecol discard-wrap">
           ${G.pending > 0 ? `<span class="stackb">+${G.pending}</span>` : ''}
-          <div class="discard" style="--cur:${cur}">${top ? cardHTML(top, { w: cw, cls: fresh && !fxFlying ? 'pop' : '' }) : ''}</div>
-          <span class="curcol pilelbl" style="--cur:${cur}"><i></i>${esc(matchHint())}</span>
+          <div class="discard">${top ? cardHTML(top, { w: P, cls: fresh && !fxFlying ? 'pop' : '' }) : ''}</div>
+          <span class="matchchip ${G.pending > 0 ? 'hot' : ''}" style="--cur:${G.pending > 0 ? '#ff8a3d' : CVAR[G.color] || 'transparent'}"><i></i>${esc(matchHint())}</span>
         </div>
-      </div>
-      <p class="lastmove ${fresh ? 'new' : ''}" aria-live="polite">${esc(lastMoveText())}</p>
+      </div>`}
+      ${over ? `<div class="discard wincard">${top ? cardHTML(top, { w: 74 }) : ''}</div><p class="t2-wonline">${esc(winLine())}</p>` : `<ul class="t2-feed ${fresh ? 'new' : ''}" aria-label="Last moves" aria-live="polite">${feed.map((t) => `<li>${esc(t)}</li>`).join('')}</ul>`}
     </div>
-    ${playing && tb.title ? `<div class="t2-turn ${myTurn ? 'mine' : ''}" id="turnBox" role="status">
-      <div class="t2-row"><b class="t2-title">${esc(tb.title)}</b>${myTurn ? `<span class="t2-clock" id="turnBusy" ${busy ? '' : 'hidden'}><i class="spin" aria-hidden="true"></i>Sending…</span><span class="t2-clock" id="turnClock" ${busy ? 'hidden' : ''}>${clockText(turnLeft())}</span>` : ''}</div>
-      ${tb.hint ? `<p class="t2-hint">${esc(tb.hint)}</p>` : ''}
-      ${myTurn && !G.practice ? `<div class="turnbar" aria-hidden="true"><i id="turnBar" style="width:${Math.round(100 * turnLeft() / IDLE_SKIP_S)}%"></i></div>` : ''}
+    ${playing && tb.title ? `<div class="t2-turn ${myTurn ? 'mine' : ''} ${tb.urgent ? 'urgent' : ''}" id="turnBox" role="${tb.urgent ? 'alert' : 'status'}">
+      <span class="t2-tx"><b class="t2-title">${esc(tb.title)}</b>${tb.hint ? `<span class="t2-hint">${esc(tb.hint)}</span>` : ''}</span>
+      ${myTurn && !G.practice ? ringHTMLTurn(busy) : ''}
     </div>` : ''}
-    ${seated ? `<div class="t2-acts" id="actions"></div>
+    ${seated && !over ? `<div class="t2-acts" id="actions"></div>
       <div class="handwrap q2 ${myTurn ? 'myturn' : ''}" id="handwrap"><button class="scrollbtn l" id="scrL" aria-label="Scroll hand left" hidden>‹</button><div class="hand" id="hand"></div><button class="scrollbtn r" id="scrR" aria-label="Scroll hand right" hidden>›</button></div>`
-      : watchPanelHTML()}
-    ${G.status === 'over' && !G.admin ? overHTML() : ''}`;
+      : over ? '' : watchPanelHTML()}
+    ${over ? overHTML() : ''}`;
   lastTopV = G.v; flipRing = false; qAdvance = false;
-  wireWatchPanel();
+  if (!over) wireWatchPanel();
   renderActions();
-  if (seated) renderHand(hand, myTurn, prevScroll, R);
-  $('#drawPile').onclick = doDraw;
+  if (seated && !over) renderHand(hand, myTurn, prevScroll, R);
+  const dp = $('#drawPile'); if (dp) dp.onclick = doDraw;
+  wireDrawBtn();
   const nb = $('#nextBtn'); if (nb) nb.onclick = () => send('start');
   wireOver();
-  const ob = $('#overBoard'); if (ob) ob.onclick = () => showBoard('game');
   wireEnd();
   const nu = $('#nudgeBtn'); if (nu) nu.onclick = async () => { const r = await send('nudge'); if (r.ok) toast(`Nudged ${nameOf(G.host)}`); };
   wireClaim();
+}
+function wireDrawBtn() {
+  const t = $('#drawBtn'); if (!t) return;
+  t.onclick = async () => {
+    if (t.disabled || t.classList.contains('wait')) return;
+    const a = t.dataset.a;
+    if (a === 'draw' && G.drew) return;
+    const lbl = t.querySelector('span'), was = lbl.textContent;
+    const tm = setTimeout(() => { t.classList.add('wait'); lbl.textContent = a === 'pass' ? 'Keeping…' : G.pending > 0 ? 'Taking…' : 'Drawing…'; }, 250);
+    const r = await send(a); clearTimeout(tm);
+    if (!r.ok && t.isConnected) { t.classList.remove('wait'); lbl.textContent = was; }
+  };
+}
+// the winning card shows on its own for a moment before the results come up
+let overAt = { k: '', at: 0 };
+function overReady() {
+  const k = G.code + ':' + G.round;
+  if (overAt.k !== k) { overAt = { k, at: Date.now() }; if (!reducedMotion()) { setTimeout(() => { if (G && G.status === 'over' && view === 'game') render(); }, 1300); return false; } }
+  return reducedMotion() || Date.now() - overAt.at >= 1250;
+}
+function winLine() {
+  const lg = [...(G.log || [])].reverse().find((l) => / played .+(last card|wins)/.test(l.msg) || l.kind === 'win');
+  if (lg && G.top && / played /.test(lg.msg)) return `${G.winner === G.me ? 'You' : nameOf(G.winner)} played ${cardName(G.top)}, ${G.winner === G.me ? 'your' : 'their'} last card`;
+  return lg ? fmt(lg.msg) : '';
 }
 /* ---------- card effects ----------
    Worked out from what changed between two states, so they look the same for everyone.
@@ -2015,7 +2143,7 @@ function markSending() {
   const h = $('#hand'); if (!h) return;
   h.classList.toggle('busy', !!pendingPlay);
   $$('#hand .hcard').forEach((c) => { const b = c.querySelector('[data-i]'); c.classList.toggle('sending', !!pendingPlay && b && +b.dataset.i === pendingPlay.i); });
-  const bz = $('#turnBusy'), ck = $('#turnClock'); if (bz && ck && $('#turnBox.mine')) { bz.hidden = !pendingPlay; ck.hidden = !!pendingPlay; }
+  const bz = $('#turnBusy'), ck = $('#turnRing') || $('#turnClock'); if (bz && ck && $('#turnBox.mine')) { bz.hidden = !pendingPlay; ck.hidden = !!pendingPlay; }
 }
 function bounceToast(msg) { toast('', 'bounce', `<svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M3 12a9 9 0 1 0 3-6.7"/><path d="M3 4v5h5"/></svg><span>${esc(msg)}</span>`); buzz && buzz(); }
 $('#picker').addEventListener('click', (e) => { const b = e.target.closest('button[data-col]'); if (b && pendingWild) { const p = pendingWild; pendingWild = null; $('#picker').hidden = true; doPlay(p.i, b.dataset.col); } });
@@ -2039,39 +2167,35 @@ function renderActions() {
     else send(a);
   };
 }
-// phones: one main button (Draw a card / Keep it / Take N cards) and Last card!, with Catch, late call and Skip above when they apply
+// phones: the slot above your hand. Last card! at two cards on your turn, quick reactions while you wait,
+// otherwise the size of your hand. Catch, late call and Skip take the slot when they apply.
 function phoneActions(el, myTurn, hand, seated) {
   const extra = [];
   if (G.unsafe === G.me) extra.push('<button class="btn call" data-a="late">Say Last card!</button>');
   if (seated && G.unsafe && G.unsafe !== G.me) extra.push(`<button class="btn catch" data-a="catch">Catch ${esc(nameOf(G.unsafe))} · +2</button>`);
   if (seated && !myTurn && turnLeft() === 0 && isOnline(G.order[G.turn]) && !G.practice) extra.push(`<button class="btn" data-a="skip">Skip ${esc(nameOf(G.order[G.turn]))}</button>`);
-  const take = myTurn && G.pending > 0, keep = myTurn && G.drew;
-  const main = take ? `Take ${G.pending} cards` : keep ? 'Keep it' : 'Draw a card';
-  const canCall = myTurn && hand.length === 2;
-  el.innerHTML = `${extra.length ? `<div class="t2-extra">${extra.join('')}</div>` : ''}
-    <button class="btn t2-main ${take ? 'take' : keep ? 'keep' : ''}" data-a="${keep ? 'pass' : 'draw'}" ${myTurn ? '' : 'disabled'}><i class="spin" aria-hidden="true"></i><span>${main}</span></button>
-    <button class="btn t2-call ${armedCall ? 'armed' : ''} ${canCall ? 'on' : ''}" data-a="arm" aria-pressed="${armedCall}" ${canCall ? '' : 'disabled'}>${armedCall ? 'Last card! ✓' : 'Last card!'}</button>`;
-  el.onclick = async (e) => {
+  const canCall = myTurn && hand.length === 2 && !G.drew;
+  const n = hand.length, lbl = `<div class="handlbl"><span>Your hand · ${n} card${n === 1 ? '' : 's'}</span></div>`;
+  let main;
+  if (canCall) main = armedCall ? '<button class="lcdone" data-a="arm" aria-pressed="true"><svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="3" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M5 12.5l4.5 4.5L19 7.5"/></svg>Last card called</button>' : '<button class="lcbtn" data-a="arm" aria-pressed="false">Last card!</button>';
+  else if (extra.length) main = '';
+  else if (!myTurn && n > 1 && !G.practice) main = '<div class="t2-reacts" role="group" aria-label="Quick reactions"><button data-e="😂" aria-label="Laugh">😂</button><button data-e="😱" aria-label="Shock">😱</button><button data-e="😤" aria-label="Annoyed">😤</button><button data-e="👏" aria-label="Clap">👏</button></div>';
+  else main = lbl;
+  el.innerHTML = `${extra.length ? `<div class="t2-extra">${extra.join('')}</div>` : ''}${main}`;
+  el.onclick = (e) => {
+    const r = e.target.closest('[data-e]'); if (r) { send('react', { e: r.dataset.e }); r.animate && r.animate([{ transform: 'scale(1)' }, { transform: 'scale(1.35)' }, { transform: 'scale(1)' }], { duration: 300 }); return; }
     const t = e.target.closest('button'); if (!t || t.disabled) return; const a = t.dataset.a;
     if (a === 'arm') { toggleCall(); return; }
     if (a === 'late') { send('lateCall'); return; }
-    if (a === 'draw' || a === 'pass') {
-      if (a === 'draw' && G.drew) return;
-      if (t.classList.contains('wait')) return;
-      const lbl = t.querySelector('span'), was = lbl.textContent;
-      const tm = setTimeout(() => { t.classList.add('wait'); lbl.textContent = a === 'pass' ? 'Keeping…' : 'Drawing…'; }, 250);
-      const r = await send(a); clearTimeout(tm);
-      if (!r.ok && t.isConnected) { t.classList.remove('wait'); lbl.textContent = was; }
-      return;
-    }
     send(a);
   };
 }
-function toggleCall() { if (!G) return; const myTurn = G.order[G.turn] === G.me; if (!myTurn || (G.hand || []).length !== 2) return; armedCall = !armedCall; renderActions(); const h = $('#turnBox .t2-hint'); if (h) h.textContent = armedCall ? 'Called. Now play a card.' : turnBoxText(true, true).hint; if (armedCall && isWide()) toast('Called! Now play your card.', 'call'); }
+function toggleCall() { if (!G) return; const myTurn = G.order[G.turn] === G.me; if (!myTurn || (G.hand || []).length !== 2) return; armedCall = !armedCall; renderActions(); const h = $('#turnBox .t2-hint'); if (h) h.textContent = turnBoxText(true, true).hint; if (armedCall && isWide()) toast('Called! Now play your card.', 'call'); }
 setInterval(() => {
   if (view !== 'game' || !G || G.status !== 'playing') return;
   const c = $('#turnClock'); if (c) c.textContent = clockText(turnLeft());
   const tb = $('#turnBar'); if (tb) { const left = turnLeft(); tb.style.width = Math.round(100 * left / IDLE_SKIP_S) + '%'; tb.classList.toggle('low', left <= 10); }
+  const rg = $('#turnRing'); if (rg) { const left = turnLeft(), rc = left <= 5 ? '#ff6b6b' : left <= 15 ? '#ff9a52' : 'var(--ink)'; rg.style.setProperty('--p', Math.round(100 * left / IDLE_SKIP_S)); rg.style.setProperty('--rc', rc); rg.style.color = rc; const sc = $('#turnSec'); sc.textContent = left; sc.setAttribute('aria-label', left + ' seconds left'); }
   const sk = $('#skipClock'); if (sk) sk.textContent = '0:' + String(skipLeft()).padStart(2, '0');
   const hadSkip = !!$('#actions [data-a="skip"]'), needSkip = G.order.includes(G.me) && G.order[G.turn] !== G.me && turnLeft() === 0 && (isWide() || (isOnline(G.order[G.turn]) && !G.practice));
   if (hadSkip !== needSkip) renderActions();
@@ -2079,33 +2203,38 @@ setInterval(() => {
 
 function overHTML() {
   const ps = G.order.slice().sort((a, b) => (G.wins[b] || 0) - (G.wins[a] || 0) || count(a) - count(b));
+  const nm = (u) => (u === G.me ? 'You' : esc(nameOf(u)));
+  const left = (u) => (count(u) ? count(u) + ' left' + (count(u) === 1 ? ' · one card away' : '') : 'out');
+  const head = (eyebrow, title, extra) => `<div class="ov-head">${av(G.winner, 'md')}<div><p class="eyebrow">${eyebrow}</p><h2 id="winT" class="${G.winner === G.me ? 'me' : ''}">${title}</h2></div>${extra || ''}</div>`;
+  const title = G.winner === G.me ? 'You win!' : esc(nameOf(G.winner)) + ' wins';
   if (G.practice) {
     const close = ps.find((u) => u !== G.winner && count(u) === 1);
-    return `<div class="sheet" style="position:fixed"><div class="sheet-card" role="dialog" aria-modal="true" aria-labelledby="winT">
+    const byLeft = G.order.slice().sort((a, b) => count(a) - count(b));
+    return `<div class="sheet over-sheet"><div class="sheet-card" role="dialog" aria-labelledby="winT">
     <span class="grab" aria-hidden="true"></span>
-    <div class="over-head">${av(G.winner, 'md')}<div><p class="eyebrow">Practice · round ${G.round || 1}</p><h2 id="winT">${G.winner === G.me ? 'You win!' : esc(nameOf(G.winner)) + ' wins!'}</h2>${close ? `<p class="note">${close === G.me ? 'You were' : esc(nameOf(close)) + ' was'} one card away</p>` : ''}</div></div>
-    <ol class="standings">${ps.map((u) => `<li>${av(u, 'sm')}<span class="nm">${u === G.me ? 'You' : esc(nameOf(u)) + ' <small style="color:var(--muted);font-weight:600">computer</small>'}</span><span class="left">${count(u) ? count(u) + ' left' : 'out'}</span><span class="w">${G.wins[u] || 0} ★</span></li>`).join('')}</ol>
-    <p class="note">Practice wins stay here. They don’t go on the leaderboard.</p>
-    <button class="btn gold block" id="nextBtn" style="min-height:54px">Play again</button>
-    <div style="display:grid;grid-template-columns:1fr 1fr;gap:8px"><button class="btn light" id="prSetup">Change setup</button><button class="btn" id="prHome">Home</button></div>
+    ${head('Practice · round ' + (G.round || 1), title)}
+    ${close ? `<p class="ov-close">${close === G.me ? 'You were' : esc(nameOf(close)) + ' was'} one card away.</p>` : ''}
+    <div class="ov-stand"><div class="ov-th"><span>Player</span><span>Cards left</span></div>
+      ${byLeft.map((u) => `<div class="ov-row">${av(u, 'sm')}<b>${nm(u)}</b><span class="ov-n ${count(u) ? '' : 'out'}">${count(u) || 'out'}</span></div>`).join('')}</div>
+    <button class="btn gold block ov-go" id="nextBtn">Play again</button>
+    <div class="ov-btns two"><button class="btn ov-b" id="prSetup">Change computers</button><button class="btn ov-b" id="prHome">Back to Home</button></div>
+    <div class="ov-nudge"><span>Ready for real friends?</span><button class="btn light sm" id="prOpen">Open your table</button></div>
   </div></div>`;
   }
   const askAlerts = pushSupported() && Notification.permission === 'default' && !load('lc-push-asked');
   const rec = recorded && recorded.round === G.round ? recorded : null;
-  return `<div class="sheet" style="position:fixed"><div class="sheet-card" role="dialog" aria-modal="true" aria-labelledby="winT">
+  const keep = needsKeep() && G.order.includes(G.me);
+  return `<div class="sheet over-sheet"><div class="sheet-card" role="dialog" aria-labelledby="winT">
     <span class="grab" aria-hidden="true"></span>
-    <div class="over-head">${av(G.winner, 'md')}<div><p class="eyebrow">Round ${G.round || 1} is over</p><h2 id="winT">${G.winner === G.me ? 'You win!' : esc(nameOf(G.winner)) + ' wins!'}</h2></div></div>
-    ${rec ? `<div class="gold-box" style="display:flex;align-items:center;gap:10px;font-size:14px">${ICON.trophy}<span>+1 win for ${G.winner === G.me ? 'you' : esc(nameOf(G.winner))}${rec.rank ? ` · now <b>#${rec.rank}</b> on the leaderboard` : ''}</span></div>` : ''}
-    ${chatPeekHTML()}
-    ${false ? `<div class="keep-card" id="keepCard"><span class="t"><b>Keep @${esc(me.name)} yours</b><span>${emailOn ? 'Add your email so your wins follow you to any phone.' : 'Pick a PIN so you can sign in on another phone.'}</span></span><button class="btn sm light" id="keepOpen">${emailOn ? 'Add email' : 'Pick a PIN'}</button></div>` : ''}
-    ${askAlerts && !needsKeep() ? `<div class="alert-ask" id="alertAsk"><span class="t"><b>Get a nudge on your turn?</b><span>Only for your turn and round results.</span></span><button class="btn sm" id="alertNo">Not now</button><button class="btn sm light" id="alertYes">Turn on</button></div>` : ''}
+    ${head('Round ' + (G.round || 1), title, rec ? `<span class="ov-rec">${ICON.trophy}+1${rec.rank ? ' · #' + rec.rank : ''}</span>` : '')}
+    <div class="ov-stand"><div class="ov-th"><span>Player</span><span>Round wins</span></div>
+      ${ps.map((u) => `<div class="ov-row">${av(u, 'sm')}<b>${nm(u)}</b><span class="ov-left">${left(u)}</span><span class="ov-n">${G.wins[u] || 0}</span></div>`).join('')}</div>
     ${readyHTML()}
-    <ol class="standings">${ps.map((u) => `<li>${av(u, 'sm')}<span class="nm">${esc(nameOf(u))}${u === G.me && nameOf(u) !== 'You' ? ' (you)' : ''}</span><span class="left">${count(u) ? count(u) + ' left' : 'out'}</span><span class="w">${G.wins[u] || 0} ★</span></li>`).join('')}</ol>
-    <div style="display:grid;grid-template-columns:1fr 1fr;gap:8px">${isHost() ? '<button class="btn" id="endBtn">End game</button>' : ''}<button class="btn light" id="overBoard" ${isHost() ? '' : 'style="grid-column:1/-1"'}>Leaderboard</button></div>
-    <button class="btn danger-line block" id="overLeave" style="min-height:50px">${LV_ICON.out.replace('width="22" height="22"', 'width="18" height="18"')} Leave table</button>
+    <div class="ov-btns"><button class="btn ov-b" id="overBoard">${ICON.rank || ''}Ranks</button><button class="btn ov-b" id="overChat">${ICON_CHAT}<span id="overChatN">Chat${unread ? ' · ' + (unread > 9 ? '9+' : unread) : ''}</span></button><button class="btn ov-b out" id="overLeave">${LV_ICON.out.replace('width="22" height="22"', 'width="18" height="18"')}Leave</button></div>
+    ${keep ? `<div class="keep-card" id="keepCard"><span class="t"><b>Keep @${esc(me.name)} yours</b><span>${emailOn ? 'Add your email so your wins follow you to any phone.' : 'Pick a PIN so you can sign in on another phone.'}</span></span><button class="btn sm light" id="keepOpen">${emailOn ? 'Add email' : 'Pick a PIN'}</button></div>` : ''}
+    ${askAlerts && !keep ? `<div class="alert-ask" id="alertAsk"><span class="t"><b>Get a nudge on your turn?</b><span>Only for your turn and round results.</span></span><button class="btn sm" id="alertNo">Not now</button><button class="btn sm light" id="alertYes">Turn on</button></div>` : ''}
   </div></div>`;
 }
-
 
 /* ---------- feedback: ideas and problems, answered by the admin ---------- */
 const FB_ICON = {
