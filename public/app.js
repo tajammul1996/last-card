@@ -508,7 +508,7 @@ async function sendSignInCode(who) {
   setTimeout(() => { const c = $('#siCode'); if (c) c.focus(); }, 30);
 }
 function finishSignIn(r) {
-  me = { name: r.name, key: r.key, slug: r.slug, protect: r.protect, pending: r.pending || null, admin: !!r.admin }; myRefs = null; store('lc-ref', ''); session = r.session; store('lc-session', session); store('lc-nick', r.name); last = r.last || last; saveMe();
+  me = { name: r.name, key: r.key, slug: r.slug, protect: r.protect, pending: r.pending || null, admin: !!r.admin, tester: !!r.tester }; myRefs = null; store('lc-ref', ''); session = r.session; store('lc-session', session); store('lc-nick', r.name); last = r.last || last; saveMe();
   rememberName(r.name); resetAuth(); loadFb(); phWho();
   $('#signin').hidden = true;
   toast(r.created ? (r.pending ? `Welcome, ${r.name}! Your code is in your email for after the round.` : emailOn ? `Welcome, ${r.name}! @${r.name} is yours.` : `Welcome, ${r.name}! After a round, add your email to keep your wins.`) : r.newPin ? `New PIN saved. Welcome back, ${r.name}!` : `Signed in as ${r.name}`);
@@ -1165,7 +1165,7 @@ async function paintFriends() {
     <button class="linkbtn" id="frHow" style="align-self:center;min-height:44px;color:var(--pw-soft)">How powers work</button>`;
   const lv = f.level && f.email ? f.level : null;
   $('#yBadge').innerHTML = lv ? badgeHTML(lv.id) : '';
-  if (lv) $('#yHow').textContent = `${lv.name} · brought ${f.n} friend${f.n === 1 ? '' : 's'}`;
+  if (lv) $('#yHow').textContent = f.tester ? 'Test player · every power is on' : `${lv.name} · brought ${f.n} friend${f.n === 1 ? '' : 's'}`;
   $('#yBackName').textContent = `${BACK_NAMES[f.back]} · shows on the deck at your tables`;
   $('#yBackMini').innerHTML = miniBack(f.back, 28);
   const fe = $('#frEmail'); if (fe) fe.onclick = () => openKeep('rewards');
@@ -1906,7 +1906,7 @@ function startReadyTick() {
 
 // ---------- keep your username: add an email (or a PIN when email is off) ----------
 let keepLater = false, keepInfo = null, keepAskedOpen = false, keepRoundAsked = '';
-function needsKeep() { return !!me && (me.protect === 'none' || (emailOn && me.protect === 'pin')); }
+function needsKeep() { return !!me && !me.tester && (me.protect === 'none' || (emailOn && me.protect === 'pin')); }
 // ask once when the app opens (not mid-game); then after every finished round until they add one
 function maybeAskOnOpen() {
   if (me && !load('lc-pw-intro') && view === 'home' && !curCode && !keepAskedOpen) { keepAskedOpen = true; setTimeout(() => { if (view === 'home' && !$$('.sheet:not([hidden])').length) showIntro(); }, 1200); return; }
@@ -3121,7 +3121,7 @@ $('#toasts').addEventListener('click', (e) => {
   admSetTab('inbox'); loadAdmFb().then(() => openAdmThread(id));
 });
 function admSetTab(tab) {
-  if (tab === 'players' && admTab !== 'players') loadNewPlayers();
+  if (tab === 'players' && admTab !== 'players') { loadNewPlayers(); loadTesters(); }
   admTab = tab;
   $$('.adm-tabs [data-tab]').forEach((b) => b.setAttribute('aria-selected', String(b.dataset.tab === tab)));
   $$('#admin .adm-sec').forEach((s) => s.classList.toggle('on', s.dataset.sec === tab));
@@ -3153,6 +3153,26 @@ async function loadNewPlayers() {
     return `<li>${avatarFor(x.name.toLowerCase(), x.name, { size: 'sm' })}<span class="pt"><b>${esc(x.name)}</b><span>${bits}</span></span>${chip}</li>`;
   }).join('')}</ul>`).join('');
 }
+// ---------- admin: test players with every power, to try them out ----------
+const testerPins = {}; // shown once, right after making one (the server only keeps a hash)
+async function loadTesters() {
+  const box = $('#admTesters');
+  const r = await send('adminTesters', {}, true);
+  if (!r.ok) { box.innerHTML = `<p class="adm-empty">${esc(r.error || 'Couldn’t load test players.')}</p>`; return; }
+  box.innerHTML = r.list.length ? `<ul>${r.list.map((x) => `<li><span class="tt"><b>${esc(x.name)}</b><span>${testerPins[x.key] ? 'PIN <span class="pin">' + testerPins[x.key] + '</span> · write it down, it shows once' : 'Made ' + ago(Date.now() - x.created) + ' ago'}</span></span><button type="button" class="btn sm" data-drop-tester="${esc(x.key)}" aria-label="Remove ${esc(x.name)}">Remove</button></li>`).join('')}</ul>` : '';
+}
+$('#admMakeTester').onclick = async (e) => {
+  const b = e.currentTarget; b.disabled = true;
+  const r = await send('adminMakeTester', {}, true); b.disabled = false;
+  if (!r.ok) { toast(r.error || 'Couldn’t make one.'); return; }
+  testerPins[r.key] = r.pin; loadTesters();
+};
+$('#admTesters').addEventListener('click', async (e) => {
+  const b = e.target.closest('[data-drop-tester]'); if (!b) return;
+  b.disabled = true; const r = await send('adminDropTester', { key: b.dataset.dropTester }, true);
+  if (!r.ok) { b.disabled = false; toast(r.error || 'Couldn’t remove it.'); return; }
+  loadTesters();
+});
 $('.adm-pdays').addEventListener('click', (e) => { const b = e.target.closest('[data-days]'); if (!b) return; admDays = Number(b.dataset.days); loadNewPlayers(); });
 $('.adm-tabs').addEventListener('click', (e) => { const b = e.target.closest('[data-tab]'); if (b) admSetTab(b.dataset.tab); });
 $('#admTables').addEventListener('click', (e) => { const b = e.target.closest('[data-watch]'); if (b) adminWatch(b.dataset.watch, b); });

@@ -139,6 +139,10 @@ function serveQr(req, res, url) {
 // Admin accounts, by name, from the ADMIN_NAMES setting on Render (comma separated)
 const ADMINS = new Set(String(process.env.ADMIN_NAMES || '').split(',').map((n) => Accounts.keyOf(n)).filter(Boolean));
 const isAdmin = (socket) => !!(socket.data.account && ADMINS.has(socket.data.account.key));
+// test players (Admin → Players): every power on, kept out of ranks, friend counts and analytics
+const TESTERS = new Set();
+const isTester = (socket) => !!(socket.data.account && TESTERS.has(socket.data.account.key));
+const noteTester = (acct) => { if (acct && acct.tester) TESTERS.add(acct.key); };
 const webpush = require('web-push');
 let vapidPublic = null;
 async function setupPush() {
@@ -312,7 +316,7 @@ function platformOf(ua) {
 }
 // one event for one player at a table, from wherever it happens (a round ending, a table closing)
 function trackPlayer(t, p, event, props) {
-  if (!Analytics.enabled() || !p || (p.account && ADMINS.has(p.account))) return;
+  if (!Analytics.enabled() || !p || (p.account && (ADMINS.has(p.account) || TESTERS.has(p.account)))) return;
   const sock = [...p.sockets].map((id) => io.sockets.sockets.get(id)).find(Boolean);
   const sd = sock ? sock.data : {};
   Analytics.capture(p.account || Analytics.deviceId(p.token), event, {
@@ -516,7 +520,7 @@ function attach(socket, t, p) {
 function recordRound(t, game) {
   const s = t.s;
   Accounts.bumpStat('rounds').catch(() => {});
-  const acct = (id) => { const p = t.players.get(id); return p && p.account; };
+  const acct = (id) => { const p = t.players.get(id); return p && p.account && !TESTERS.has(p.account) ? p.account : null; };
   const winner = acct(s.winner);
   const keys = s.order.map(acct).filter(Boolean), lineup = keys.slice().sort().join('|');
   if (keys.length > 1 && t.matesNoted !== lineup) { t.matesNoted = lineup; Accounts.noteMates(keys).catch(() => {}); }
@@ -581,7 +585,7 @@ io.on('connection', (socket) => {
   socket.data.platform = platformOf(socket.handshake && socket.handshake.headers['user-agent']);
   // analytics for this connection: who it is, plus the details every event carries
   const track = (event, props) => {
-    if (!Analytics.enabled() || isAdmin(socket)) return;
+    if (!Analytics.enabled() || isAdmin(socket) || isTester(socket)) return;
     const who = socket.data.account ? socket.data.account.key : socket.data.token ? Analytics.deviceId(socket.data.token) : null;
     const c = ctx();
     Analytics.capture(who, event, {
@@ -660,8 +664,9 @@ io.on('connection', (socket) => {
     if (!validToken(token)) return ack({ ok: false, error: 'Bad token', build: BUILD });
     socket.data.token = token; socket.data.installed = !!installed;
     socket.data.account = session ? await Accounts.fromSession(session) : null;
+    noteTester(socket.data.account);
     if (socket.data.account) { Accounts.markActive(socket.data.account.key).catch(() => {}); Accounts.addDevice(token, socket.data.account.key).catch(() => {}); }
-    ack({ ok: true, build: BUILD, account: socket.data.account ? { name: socket.data.account.name, key: socket.data.account.key, slug: Accounts.slugOf(socket.data.account.key), protect: socket.data.account.protect || 'pin', pending: socket.data.account.pending || null, admin: isAdmin(socket) } : null, emailOn: Accounts.emailOn(), sessionValid: !session || !!socket.data.account, last: lastFor(), analytics: Analytics.clientConfig(token) });
+    ack({ ok: true, build: BUILD, account: socket.data.account ? { name: socket.data.account.name, key: socket.data.account.key, slug: Accounts.slugOf(socket.data.account.key), protect: socket.data.account.protect || 'pin', pending: socket.data.account.pending || null, admin: isAdmin(socket), tester: isTester(socket) } : null, emailOn: Accounts.emailOn(), sessionValid: !session || !!socket.data.account, last: lastFor(), analytics: Analytics.clientConfig(token) });
   });
 
   on('login', async ({ name, pin, mode, known }, ack) => {
@@ -674,13 +679,14 @@ io.on('connection', (socket) => {
       track('signin_failed', { reason: r.taken ? 'taken' : r.notFound ? 'not_found' : mode === 'reset' && /expired/i.test(r.error || '') ? 'expired_reset' : /Too many/i.test(r.error || '') ? 'locked' : /Wrong PIN/i.test(r.error || '') ? 'wrong_pin' : 'other', method: mode === 'new' ? 'new' : mode === 'reset' ? 'reset' : 'back' });
       return ack(r);
     }
-    socket.data.account = { key: r.key, name: r.name, since: r.since || 0, protect: r.protect };
+    socket.data.account = { key: r.key, name: r.name, since: r.since || 0, protect: r.protect, tester: !!r.tester };
+    noteTester(socket.data.account);
     if (!isAdmin(socket)) { Analytics.link(r.key, socket.data.token); track('signed_in', { method: r.newPin ? 'reset' : r.created ? (mode === 'guest' ? 'new_username' : 'new') : 'back', known_on_device: Number(known) || 0 }); }
     Accounts.markActive(r.key).catch(() => {}); Accounts.addDevice(socket.data.token, r.key).catch(() => {});
     if (r.created) Accounts.bumpStat('signups').catch(() => {});
     const c = ctx();
     if (c && adoptSeat(c.t, c.p)) broadcast(c.t);
-    ack({ ok: true, session: r.session, name: r.name, key: r.key, slug: Accounts.slugOf(r.key), protect: r.protect || 'pin', created: r.created, newPin: !!r.newPin, last: lastFor(), admin: isAdmin(socket) });
+    ack({ ok: true, session: r.session, name: r.name, key: r.key, slug: Accounts.slugOf(r.key), protect: r.protect || 'pin', created: r.created, newPin: !!r.newPin, last: lastFor(), admin: isAdmin(socket), tester: isTester(socket) });
   });
 
   // ---- email: add one to keep your username; sign in on any phone with a code ----
@@ -1086,6 +1092,22 @@ io.on('connection', (socket) => {
       const list = await Accounts.newPlayers(d);
       ack({ ok: true, days: d, now: Date.now(), list: list.filter((x) => !ADMINS.has(Accounts.keyOf(x.name))) });
     } catch (e) { console.error('adminNewPlayers:', e.message); ack({ ok: false, error: 'Couldn’t load new players. Try again.' }); }
+  });
+  on('adminTesters', async (_, ack) => {
+    if (!isAdmin(socket)) return ack({ ok: false, error: 'Not allowed.' });
+    try { const list = await Accounts.testers(); list.forEach((x) => TESTERS.add(x.key)); ack({ ok: true, list }); } catch (e) { ack({ ok: false, error: 'Couldn’t load test players.' }); }
+  });
+  on('adminMakeTester', async (_, ack) => {
+    if (!isAdmin(socket)) return ack({ ok: false, error: 'Not allowed.' });
+    const r = await Accounts.makeTester().catch(() => ({ ok: false, error: 'Couldn’t make one. Try again.' }));
+    if (r.ok) TESTERS.add(r.key);
+    ack(r);
+  });
+  on('adminDropTester', async ({ key } = {}, ack) => {
+    if (!isAdmin(socket)) return ack({ ok: false, error: 'Not allowed.' });
+    const r = await Accounts.dropTester(key).catch(() => ({ ok: false, error: 'Couldn’t remove it. Try again.' }));
+    if (r.ok) { TESTERS.delete(String(key)); perks.delete(String(key)); }
+    ack(r);
   });
   on('adminWatch', async ({ code }, ack) => {
     if (!isAdmin(socket)) return ack({ ok: false, error: 'Not allowed.' });

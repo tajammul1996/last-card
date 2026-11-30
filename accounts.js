@@ -216,7 +216,7 @@ async function setNewPin(rawName, pin) {
 async function newSession(key, acct, created) {
   const session = crypto.randomBytes(24).toString('hex');
   await set(K.sess(session), key, { ex: SESSION_TTL });
-  return { ok: true, session, key, name: acct.name, created: !!created, since: acct.created || Date.now(), protect: protectOf(acct), pending: acct.pendingEmail ? maskEmail(acct.pendingEmail) : null };
+  return { ok: true, session, key, name: acct.name, created: !!created, since: acct.created || Date.now(), protect: protectOf(acct), pending: acct.pendingEmail ? maskEmail(acct.pendingEmail) : null, tester: !!acct.tester };
 }
 async function login(rawName, pin, mode) {
   const name = cleanName(rawName);
@@ -387,7 +387,7 @@ async function fromSession(token) {
   const key = await get(K.sess(token));
   if (!key) return null;
   const acct = await get(K.acct(key));
-  return acct ? { key, name: acct.name, since: acct.created || 0, protect: protectOf(acct), pending: acct.pendingEmail ? maskEmail(acct.pendingEmail) : null } : null;
+  return acct ? { key, name: acct.name, since: acct.created || 0, protect: protectOf(acct), pending: acct.pendingEmail ? maskEmail(acct.pendingEmail) : null, tester: !!acct.tester } : null;
 }
 async function logout(token) { if (typeof token === 'string' && /^[a-f0-9]{48}$/.test(token)) await del(K.sess(token)); }
 
@@ -624,7 +624,8 @@ async function attachRef(acct, newKey, ref, token) {
   if (!ref || typeof ref !== 'object') return;
   for (const raw of [ref.by, ref.host]) {
     const k = raw && keyOf(cleanName(String(raw).replace(/^@/, '').slice(0, 30)));
-    if (!k || k === newKey || !(await get(K.acct(k)))) continue;
+    const by = k && k !== newKey ? await get(K.acct(k)) : null;
+    if (!by || by.tester) continue;
     if (await onDevice(token, k)) { acct.refSkip = 'same_phone'; return; }
     acct.ref = k; acct.refAt = Date.now();
     await zadd(K_REFS(k), newKey, acct.refAt);
@@ -641,16 +642,19 @@ async function creditRef(key) {
   const lv = LEVELS.find((x) => x.n === n) || null;
   return { ref: a.ref, friend: a.name, n, level: lv };
 }
+// Test players (made from Admin → Players) count as 50 friends with an email, so every power and back is on.
+const friendsOf = async (a, key) => (a.tester ? 50 : Math.round(await zscore(K_BROUGHT, key)));
+const hasMail = (a) => !!(a.email || a.tester);
 async function perksOf(key) {
   const a = await get(K.acct(key)); if (!a) return { n: 0, lvl: null, back: 'classic', email: false };
-  const n = Math.round(await zscore(K_BROUGHT, key)), lv = a.email ? levelOf(n) : null;
-  return { n, lvl: lv ? lv.id : null, back: a.email && backsFor(n).includes(a.back) ? a.back : 'classic', email: !!a.email };
+  const n = await friendsOf(a, key), lv = hasMail(a) ? levelOf(n) : null;
+  return { n, lvl: lv ? lv.id : null, back: hasMail(a) && backsFor(n).includes(a.back) ? a.back : 'classic', email: hasMail(a) };
 }
 async function setBack(key, back) {
   const a = await get(K.acct(key)); if (!a) return { ok: false, error: 'Sign in first.' };
   if (!BACKS.includes(back)) return { ok: false, error: 'No such card back.' };
-  if (!a.email && back !== 'classic') return { ok: false, error: 'Add your email to use your rewards.' };
-  const n = Math.round(await zscore(K_BROUGHT, key));
+  if (!hasMail(a) && back !== 'classic') return { ok: false, error: 'Add your email to use your rewards.' };
+  const n = await friendsOf(a, key);
   if (!backsFor(n).includes(back)) return { ok: false, error: 'Bring more friends to unlock that one.' };
   a.back = back; await set(K.acct(key), a);
   return { ok: true, back };
@@ -658,7 +662,7 @@ async function setBack(key, back) {
 /** Your rewards screen: the count, your level, your back, and everyone you brought (counted or not yet). */
 async function myFriends(key) {
   const a = await get(K.acct(key)); if (!a) return { ok: false };
-  const n = Math.round(await zscore(K_BROUGHT, key));
+  const n = await friendsOf(a, key);
   let rows;
   if (r) rows = (await r.zRangeWithScores(K_REFS(key), 0, 99, { REV: true })).map((x) => [x.value, x.score]);
   else rows = [...(mem.z.get(K_REFS(key)) || new Map())].sort((x, y) => y[1] - x[1]).slice(0, 100);
@@ -666,8 +670,35 @@ async function myFriends(key) {
   const games = await Promise.all(rows.map(([k]) => zscore(K.played(ALL), k)));
   const list = rows.map(([k, at], i) => ({ name: (accts[i] || {}).name || k, joined: at, counted: !!(accts[i] || {}).refDone, games: Math.round(games[i] || 0) }));
   const lv = levelOf(n), next = LEVELS.find((x) => x.n > n) || null;
-  return { ok: true, n, email: !!a.email, level: lv ? { id: lv.id, name: lv.name } : null, next: next ? { id: next.id, name: next.name, n: next.n, back: next.back } : null,
-    back: a.email && backsFor(n).includes(a.back) ? a.back : 'classic', backs: a.email ? backsFor(n) : ['classic'], list };
+  return { ok: true, n, email: hasMail(a), tester: !!a.tester, level: lv ? { id: lv.id, name: lv.name } : null, next: next ? { id: next.id, name: next.name, n: next.n, back: next.back } : null,
+    back: hasMail(a) && backsFor(n).includes(a.back) ? a.back : 'classic', backs: hasMail(a) ? backsFor(n) : ['classic'], list };
+}
+
+// ---------- test players: made by an admin to try every power; kept out of ranks and new-player lists ----------
+const TESTERS = 'testers';
+async function testers() {
+  const keys = (await meta(TESTERS)) || [];
+  const accts = await Promise.all(keys.map((k) => get(K.acct(k))));
+  return keys.map((k, i) => accts[i] && accts[i].tester ? { key: k, name: accts[i].name, created: accts[i].created || 0 } : null).filter(Boolean);
+}
+async function makeTester() {
+  const chars = 'abcdefghjkmnpqrstuvwxyz23456789';
+  for (let tries = 0; tries < 8; tries++) {
+    const name = 'test_' + Array.from({ length: 4 }, () => chars[crypto.randomInt(chars.length)]).join(''), key = keyOf(name);
+    const pin = String(crypto.randomInt(10000)).padStart(4, '0'), salt = crypto.randomBytes(12).toString('hex');
+    const acct = { name, salt, hash: await hashPin(pin, salt), created: Date.now(), tester: true };
+    if (!(await set(K.acct(key), acct, { nx: true }))) continue;
+    const keys = (await meta(TESTERS)) || []; keys.push(key); await setMeta(TESTERS, keys.slice(-20));
+    return { ok: true, key, name, pin };
+  }
+  return { ok: false, error: 'Couldn’t make one. Try again.' };
+}
+async function dropTester(rawKey) {
+  const key = String(rawKey || ''); const a = await get(K.acct(key));
+  if (!a || !a.tester) return { ok: false, error: 'That isn’t a test player.' };
+  await del(K.acct(key));
+  await setMeta(TESTERS, ((await meta(TESTERS)) || []).filter((k) => k !== key));
+  return { ok: true };
 }
 /** Ranks → Inviters: who has brought the most friends. */
 async function inviters(limit = 50, mineKey = null) {
@@ -723,4 +754,4 @@ async function close() { if (r) { try { await flushChat(); await r.quit(); } cat
 // tests only: an account made under the older rules (names with spaces, PIN 1234)
 async function _legacy(name) { const salt = 'testsalt'; await set(K.acct(keyOf(name)), { name, salt, hash: await hashPin('1234', salt), created: Date.now() }); }
 
-module.exports = { _legacy, emailStart, emailVerify, setPinOnce, accountInfo, emailOn: () => Mailer.enabled(), slugOf, findBySlug, nameOfKey, noteMates, mates, isMate, init, login, checkName, fromSession, logout, recordResult, leaderboard, keyOf, persistent, close, savePush, pushSubs, dropPush, meta, setMeta, logChat, chatLog, allowPinReset, setNewPin, fbCreate, fbGet, fbList, fbUpdate, fbTodo, FB_STATUS, bumpStat, markActive, stats, newPlayers, signupStart, addDevice, creditRef, perksOf, setBack, myFriends, inviters, LEVELS, GAMES };
+module.exports = { _legacy, emailStart, emailVerify, setPinOnce, accountInfo, emailOn: () => Mailer.enabled(), slugOf, findBySlug, nameOfKey, noteMates, mates, isMate, init, login, checkName, fromSession, logout, recordResult, leaderboard, keyOf, persistent, close, savePush, pushSubs, dropPush, meta, setMeta, logChat, chatLog, allowPinReset, setNewPin, fbCreate, fbGet, fbList, fbUpdate, fbTodo, FB_STATUS, bumpStat, markActive, stats, newPlayers, signupStart, addDevice, creditRef, perksOf, setBack, myFriends, inviters, testers, makeTester, dropTester, LEVELS, GAMES };

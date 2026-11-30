@@ -1201,6 +1201,12 @@ html:not(.booted) #home,html:not(.booted) #tabbar{display:none}
 .adm-psum div{display:flex;flex-direction:column;gap:2px;padding:10px;border-radius:12px;background:rgba(245,239,227,.05)}
 .adm-psum b{font:800 22px var(--display)}
 .adm-psum span{font-size:12px;color:var(--muted);line-height:1.25}
+.adm-tlist ul{list-style:none;margin:0 0 12px;padding:0;display:flex;flex-direction:column;gap:8px}
+.adm-tlist li{display:flex;align-items:center;gap:10px;padding:10px 12px;border-radius:12px;background:rgba(245,239,227,.05)}
+.adm-tlist .tt{flex:1;min-width:0;display:flex;flex-direction:column;gap:2px}
+.adm-tlist .tt b{font:700 16px var(--display)}
+.adm-tlist .tt span{font-size:13px;color:var(--muted)}
+.adm-tlist .pin{font:800 18px var(--display);letter-spacing:.12em;color:var(--gold)}
 .adm-plist h3{margin:14px 0 6px;font:800 12px var(--body);letter-spacing:.1em;text-transform:uppercase;color:var(--muted)}
 .adm-plist h3:first-child{margin-top:0}
 .adm-plist ul{list-style:none;margin:0;padding:0;display:flex;flex-direction:column;gap:6px}
@@ -1471,6 +1477,12 @@ html:not(.booted) #home,html:not(.booted) #tabbar{display:none}
           <div class="seg adm-pdays" role="group" aria-label="Joined in the last"><button type="button" data-days="7" aria-pressed="true">7 days</button><button type="button" data-days="14" aria-pressed="false">14 days</button><button type="button" data-days="30" aria-pressed="false">30 days</button></div>
           <div class="adm-psum" id="admPSum"></div>
           <div id="admPlayers" class="adm-plist"></div>
+        </section>
+        <section class="adm-sec adm-box" data-sec="players" aria-labelledby="admXT">
+          <div class="adm-sh"><h2 id="admXT">Test players</h2><span class="note">every power on</span></div>
+          <p class="note" style="margin:0 0 10px">Sign in with the name and PIN. Their games don’t count in Ranks, friend counts or new players.</p>
+          <div id="admTesters" class="adm-tlist"></div>
+          <button type="button" class="btn gold sm" id="admMakeTester">Make a test player</button>
         </section>
         <section class="adm-sec adm-box" data-sec="chat" aria-labelledby="admCT"><div class="adm-sh"><h2 id="admCT">Chat</h2><span class="note">every table, last 14 days</span></div><ul class="adm-chat" id="admChat"></ul></section>
         <section class="adm-sec adm-box" data-sec="usage" aria-labelledby="admUT"><h2 id="admUT">Usage</h2><div id="admUsage"></div></section>
