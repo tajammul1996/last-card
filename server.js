@@ -285,7 +285,8 @@ function viewFor(t, pid) {
   const counts = {};
   for (const [u, h] of Object.entries(s.hands || {})) counts[u] = h.length;
   const players = [...t.players.values()].sort((a, b) => a.joined - b.joined)
-    .map((p) => ({ id: p.id, name: p.name, online: isOnline(p), signedIn: !!p.account }));
+    .map((p) => ({ id: p.id, name: p.name, online: isOnline(p), signedIn: !!p.account, lvl: p.account ? (perkOf(p.account) || {}).lvl || null : null }));
+  const hostP = t.players.get(s.host), hostPerk = hostP && hostP.account ? perkOf(hostP.account) : null;
   const gone = {};
   for (const [id, name] of Object.entries(t.names || {})) if (!t.players.has(id)) gone[id] = name;
   return {
@@ -296,7 +297,7 @@ function viewFor(t, pid) {
     missed: missedFor(t, pid),
     winner: s.winner || null, wins: s.wins || {}, log: (s.log || []).slice(-6), now: Date.now(),
     ready: s.status === 'over' && t.ready ? [...t.ready].filter((id) => t.players.has(id)) : [], dealAt: s.status === 'over' ? t.dealAt || 0 : 0,
-    home: t.home ? { slug: Accounts.slugOf(t.home), name: t.homeName || '' } : null,
+    home: t.home ? { slug: Accounts.slugOf(t.home), name: t.homeName || '' } : null, deckBack: (hostPerk && hostPerk.back) || 'classic',
     requests: pid === s.host && t.requests ? [...t.requests.entries()].map(([key, r]) => ({ key, name: r.name })) : [],
   };
 }
@@ -517,6 +518,7 @@ function recordRound(t, game) {
   const winner = acct(s.winner);
   const keys = s.order.map(acct).filter(Boolean), lineup = keys.slice().sort().join('|');
   if (keys.length > 1 && t.matesNoted !== lineup) { t.matesNoted = lineup; Accounts.noteMates(keys).catch(() => {}); }
+  creditFriends(keys);
   Accounts.recordResult(game, winner, s.order.map(acct))
     .then(async (ok) => {
       if (!ok) return;
@@ -525,6 +527,41 @@ function recordRound(t, game) {
     })
     .catch((e) => console.error('leaderboard save failed', e.message));
 }
+
+// ---------- friend rewards: count a brought friend after their first finished game ----------
+const refDone = new Set(); // accounts already checked: no inviter, or already counted
+function creditFriends(keys) {
+  for (const k of keys) {
+    if (refDone.has(k)) continue;
+    Accounts.creditRef(k).then((res) => {
+      refDone.add(k);
+      if (!res) return;
+      refreshPerks(res.ref);
+      const socks = socketsOf(res.ref);
+      for (const sk of socks) sk.emit('friendCounted', { friend: res.friend, n: res.n, level: res.level });
+      if (!socks.length) sendPush(res.ref, res.level
+        ? { title: `You’re a ${res.level.name}`, body: `${res.friend} finished their first game. You’ve brought ${res.n} friend${res.n === 1 ? '' : 's'} and unlocked a new card back.`, tag: 'lc-reward' }
+        : { title: `${res.friend} finished their first game`, body: `That’s ${res.n} friends you’ve brought to Last Card.`, tag: 'lc-reward' });
+      if (!ADMINS.has(res.ref)) Analytics.capture(res.ref, 'friend_counted', { friends: res.n, level: res.level ? res.level.id : null, app_version: BUILD });
+    }).catch((e) => console.error('credit friend', e.message));
+  }
+}
+// badges and card backs for the table view, cached for a few minutes per account
+const perks = new Map();
+function perkOf(key) {
+  const p = perks.get(key);
+  if (!p || Date.now() - p.at > 5 * 60_000) loadPerk(key, p);
+  return p || null;
+}
+function loadPerk(key, prev) {
+  perks.set(key, Object.assign({}, prev || { lvl: null, back: 'classic' }, { at: Date.now() }));
+  Accounts.perksOf(key).then((v) => {
+    const old = perks.get(key) || {};
+    perks.set(key, { lvl: v.lvl, back: v.back, at: Date.now() });
+    if (old.lvl !== v.lvl || old.back !== v.back) for (const t of tables.values()) if ([...t.players.values()].some((p) => p.account === key)) broadcast(t);
+  }).catch(() => {});
+}
+function refreshPerks(key) { if (key) loadPerk(key, perks.get(key)); }
 
 // ---------- sockets ----------
 io.on('connection', (socket) => {
@@ -611,8 +648,8 @@ io.on('connection', (socket) => {
     if (!validToken(token)) return ack({ ok: false, error: 'Bad token', build: BUILD });
     socket.data.token = token; socket.data.installed = !!installed;
     socket.data.account = session ? await Accounts.fromSession(session) : null;
-    if (socket.data.account) Accounts.markActive(socket.data.account.key).catch(() => {});
-    ack({ ok: true, build: BUILD, account: socket.data.account ? { name: socket.data.account.name, key: socket.data.account.key, slug: Accounts.slugOf(socket.data.account.key), protect: socket.data.account.protect || 'pin', admin: isAdmin(socket) } : null, emailOn: Accounts.emailOn(), sessionValid: !session || !!socket.data.account, last: lastFor(), analytics: Analytics.clientConfig(token) });
+    if (socket.data.account) { Accounts.markActive(socket.data.account.key).catch(() => {}); Accounts.addDevice(token, socket.data.account.key).catch(() => {}); }
+    ack({ ok: true, build: BUILD, account: socket.data.account ? { name: socket.data.account.name, key: socket.data.account.key, slug: Accounts.slugOf(socket.data.account.key), protect: socket.data.account.protect || 'pin', pending: socket.data.account.pending || null, admin: isAdmin(socket) } : null, emailOn: Accounts.emailOn(), sessionValid: !session || !!socket.data.account, last: lastFor(), analytics: Analytics.clientConfig(token) });
   });
 
   on('login', async ({ name, pin, mode, known }, ack) => {
@@ -627,7 +664,7 @@ io.on('connection', (socket) => {
     }
     socket.data.account = { key: r.key, name: r.name, since: r.since || 0, protect: r.protect };
     if (!isAdmin(socket)) { Analytics.link(r.key, socket.data.token); track('signed_in', { method: r.newPin ? 'reset' : r.created ? (mode === 'guest' ? 'new_username' : 'new') : 'back', known_on_device: Number(known) || 0 }); }
-    Accounts.markActive(r.key).catch(() => {});
+    Accounts.markActive(r.key).catch(() => {}); Accounts.addDevice(socket.data.token, r.key).catch(() => {});
     if (r.created) Accounts.bumpStat('signups').catch(() => {});
     const c = ctx();
     if (c && adoptSeat(c.t, c.p)) broadcast(c.t);
@@ -644,21 +681,51 @@ io.on('connection', (socket) => {
   on('emailStart', async ({ purpose, who }, ack) => {
     if (!emailLimit('emailStarts', 6)) return ack({ ok: false, error: 'Too many tries. Wait a few minutes.' });
     if (purpose === 'add' && !needAccount(ack)) return;
-    const r = await Accounts.emailStart({ purpose: purpose === 'add' ? 'add' : 'signin', key: socket.data.account && socket.data.account.key, who }).catch(() => ({ ok: false, error: 'Something went wrong. Try again.' }));
-    track(purpose === 'add' ? 'email_add_started' : 'email_signin_started', { ok: !!r.ok });
+    if (purpose === 'confirm' && !needAccount(ack)) return;
+    const r = await Accounts.emailStart({ purpose: ['add', 'confirm'].includes(purpose) ? purpose : 'signin', key: socket.data.account && socket.data.account.key, who }).catch(() => ({ ok: false, error: 'Something went wrong. Try again.' }));
+    track(purpose === 'add' || purpose === 'confirm' ? 'email_add_started' : 'email_signin_started', { ok: !!r.ok });
     ack(r);
+  });
+  // a new player: username + email. later = joining a friend's table, so play first and confirm after the round
+  on('signupStart', async ({ name, email, later, ref }, ack) => {
+    if (!emailLimit('emailStarts', 6)) return ack({ ok: false, error: 'Too many tries. Wait a few minutes.' });
+    const r = await Accounts.signupStart({ name, email, later: !!later, ref: ref && typeof ref === 'object' ? { by: ref.by, host: ref.host } : null, token: socket.data.token }).catch((e) => { console.error('signup', e.message); return { ok: false, error: 'Something went wrong. Try again.' }; });
+    if (!r.ok) { track('signup_failed', { reason: r.emailTaken ? 'email_taken' : r.taken ? 'name_taken' : r.field || 'other' }); return ack(r); }
+    if (!r.session) { track('signup_code_sent', {}); return ack(r); }
+    socket.data.account = { key: r.key, name: r.name, since: r.since || 0, protect: r.protect, pending: r.pending };
+    if (!isAdmin(socket)) { Analytics.link(r.key, socket.data.token); track('signed_in', { method: 'new_email_later', known_on_device: 0 }); }
+    Accounts.markActive(r.key).catch(() => {}); Accounts.addDevice(socket.data.token, r.key).catch(() => {});
+    Accounts.bumpStat('signups').catch(() => {});
+    ack({ ok: true, session: r.session, name: r.name, key: r.key, slug: Accounts.slugOf(r.key), protect: r.protect, pending: r.pending, created: true, confirm: r.confirm, last: lastFor(), admin: isAdmin(socket) });
   });
   on('emailVerify', async ({ id, code, known }, ack) => {
     if (!emailLimit('emailVerifies', 25)) return ack({ ok: false, error: 'Too many tries. Wait a few minutes.' });
-    const r = await Accounts.emailVerify({ id, code, key: socket.data.account && socket.data.account.key }).catch(() => ({ ok: false, error: 'Something went wrong. Try again.' }));
+    const r = await Accounts.emailVerify({ id, code, key: socket.data.account && socket.data.account.key, token: socket.data.token }).catch(() => ({ ok: false, error: 'Something went wrong. Try again.' }));
     if (!r.ok) { track('email_code_failed', {}); return ack(r); }
-    if (r.added) { socket.data.account.protect = 'email'; track('email_added', {}); return ack(r); }
-    socket.data.account = { key: r.key, name: r.name, since: r.since || 0, protect: r.protect };
-    if (!isAdmin(socket)) { Analytics.link(r.key, socket.data.token); track('signed_in', { method: 'email', known_on_device: Number(known) || 0 }); }
-    Accounts.markActive(r.key).catch(() => {});
+    if (r.added) { socket.data.account.protect = 'email'; socket.data.account.pending = null; refreshPerks(socket.data.account.key); track('email_added', {}); return ack(r); }
+    socket.data.account = { key: r.key, name: r.name, since: r.since || 0, protect: r.protect, pending: r.pending };
+    if (!isAdmin(socket)) { Analytics.link(r.key, socket.data.token); track('signed_in', { method: r.created ? 'new_email' : 'email', known_on_device: Number(known) || 0 }); }
+    if (r.created) Accounts.bumpStat('signups').catch(() => {});
+    Accounts.markActive(r.key).catch(() => {}); Accounts.addDevice(socket.data.token, r.key).catch(() => {});
     const c = ctx();
     if (c && adoptSeat(c.t, c.p)) broadcast(c.t);
-    ack({ ok: true, session: r.session, name: r.name, key: r.key, slug: Accounts.slugOf(r.key), protect: r.protect, last: lastFor(), admin: isAdmin(socket) });
+    ack({ ok: true, session: r.session, name: r.name, key: r.key, slug: Accounts.slugOf(r.key), protect: r.protect, pending: r.pending, created: !!r.created, last: lastFor(), admin: isAdmin(socket) });
+  });
+  // ---- friend rewards ----
+  on('myFriends', async (_, ack) => {
+    if (!needAccount(ack)) return;
+    ack(await Accounts.myFriends(socket.data.account.key));
+  });
+  on('setBack', async ({ back }, ack) => {
+    if (!needAccount(ack)) return;
+    const r = await Accounts.setBack(socket.data.account.key, String(back || ''));
+    if (r.ok) { track('card_back_set', { back: r.back }); refreshPerks(socket.data.account.key); }
+    ack(r);
+  });
+  on('inviters', async (_, ack) => {
+    const rows = await Accounts.inviters(50, socket.data.account && socket.data.account.key).catch(() => null);
+    if (!rows) return ack({ ok: false, error: 'Couldn’t load that. Try again.' });
+    ack({ ok: true, rows: rows.map((x) => ({ name: x.name, n: x.n, rank: x.rank, lvl: x.lvl, me: !!(socket.data.account && x.key === socket.data.account.key) })), mine: rows.mine ? { n: rows.mine.n, rank: rows.mine.rank } : null });
   });
   on('setPin', async ({ pin }, ack) => {
     if (!needAccount(ack)) return;
@@ -748,7 +815,7 @@ io.on('connection', (socket) => {
   });
 
   // "Forgot your PIN?": goes to the admin inbox; once the admin allows it, signing in with that name picks a new PIN
-  on('forgotPin', async ({ name }, ack) => {
+  on('forgotPin', async ({ name, why }, ack) => {
     const now = Date.now();
     socket.data.pinAsks = (socket.data.pinAsks || []).filter((x) => now - x < 3600_000);
     if (socket.data.pinAsks.length >= 3) return ack({ ok: false, error: 'You’ve asked already. The admin will get to it.' });
@@ -758,7 +825,8 @@ io.on('connection', (socket) => {
     const key = Accounts.keyOf(ck.name);
     const open = (await Accounts.fbList(key, 20)).find((t) => t.kind === 'pin' && t.status === 'new');
     if (!open) {
-      const t = await Accounts.fbCreate({ key, name: ck.name, kind: 'pin', text: `${ck.name} forgot their PIN and asked for a reset.`, device: deviceOf(socket) });
+      const text = why === 'phone' ? `${ck.name} has no email on their account and can’t get to the phone they played on. They asked to move the username to a new phone. Allow a PIN to let them in.` : `${ck.name} forgot their PIN and asked for a reset.`;
+      const t = await Accounts.fbCreate({ key, name: ck.name, kind: 'pin', text, device: deviceOf(socket) });
       alertAdminsFeedback(t);
       track('pin_reset_requested', {});
     }

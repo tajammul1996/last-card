@@ -131,6 +131,7 @@ async function checkName(rawName) {
   const key = keyOf(name);
   const acct = await get(K.acct(key));
   if (!acct && !NEW_NAME_RE.test(name)) return { ok: true, valid: false, error: /\s/.test(name) ? 'No spaces in usernames.' : NEW_NAME_ERR, fix: fixName(name) };
+  if (!acct && (await get(holdKey(key)))) return { ok: true, valid: true, available: false, held: true, name, suggestions: await suggestNames(name) };
   if (!acct) return { ok: true, valid: true, available: true, name };
   // a little about the player, so "Welcome back" shows the right person (all of it is on the public leaderboard anyway)
   const wins = await zscore(K.wins(ALL), key), last = r ? Number(await r.hGet(K.last, key)) || null : ((await hgetall(K.last))[key] || null);
@@ -215,7 +216,7 @@ async function setNewPin(rawName, pin) {
 async function newSession(key, acct, created) {
   const session = crypto.randomBytes(24).toString('hex');
   await set(K.sess(session), key, { ex: SESSION_TTL });
-  return { ok: true, session, key, name: acct.name, created: !!created, since: acct.created || Date.now(), protect: protectOf(acct) };
+  return { ok: true, session, key, name: acct.name, created: !!created, since: acct.created || Date.now(), protect: protectOf(acct), pending: acct.pendingEmail ? maskEmail(acct.pendingEmail) : null };
 }
 async function login(rawName, pin, mode) {
   const name = cleanName(rawName);
@@ -269,7 +270,11 @@ const codeHash = (id, code) => crypto.createHash('sha256').update(id + ':' + cod
 async function emailStart({ purpose, key, who }) {
   if (!Mailer.enabled()) return { ok: false, error: 'Email sign-in isn’t switched on yet.' };
   let acctKey, email, acct;
-  if (purpose === 'add') {
+  if (purpose === 'confirm') { // the email typed at sign-up, waiting for its code
+    acct = key && (await get(K.acct(key))); if (!acct) return { ok: false, error: 'Sign in first.' };
+    if (!acct.pendingEmail) return { ok: false, error: 'Nothing to confirm.' };
+    email = acct.pendingEmail; acctKey = key;
+  } else if (purpose === 'add') {
     acct = key && (await get(K.acct(key))); if (!acct) return { ok: false, error: 'Sign in first.' };
     email = cleanEmail(who); if (!email) return { ok: false, error: 'That doesn’t look like an email address.' };
     const owner = await get(emailKey(email));
@@ -284,18 +289,53 @@ async function emailStart({ purpose, key, who }) {
     if (!acct.email) return { ok: false, error: acct.hash ? `${acct.name} signs in with a PIN.` : `${acct.name} has no email yet.` };
     email = acct.email;
   }
+  return sendCode(email, acct.name, { purpose: purpose === 'confirm' ? 'add' : purpose, key: acctKey });
+}
+// at most 3 codes per address per 10 minutes; the code itself is only kept as a hash
+async function sendCode(email, name, payload) {
   const sentKey = 'lc:codesent:' + emailKey(email).slice(9);
   const recent = (await get(sentKey)) || [];
   const now = Date.now(), fresh = recent.filter((t) => now - t < 600_000);
   if (fresh.length >= 3) return { ok: false, error: 'We’ve sent a few codes already. Wait a few minutes and try again.' };
   const id = crypto.randomBytes(12).toString('hex'), code = String(crypto.randomInt(0, 1e6)).padStart(6, '0');
-  await set('lc:code:' + id, { purpose, key: acctKey, email, hash: codeHash(id, code), tries: 0 }, { ex: CODE_TTL });
+  await set('lc:code:' + id, { ...payload, email, hash: codeHash(id, code), tries: 0 }, { ex: CODE_TTL });
   await set(sentKey, [...fresh, now], { ex: 600 });
-  if (!(await Mailer.sendCode(email, code, acct.name))) return { ok: false, error: 'We couldn’t send the email. Try again in a moment.' };
+  if (!(await Mailer.sendCode(email, code, name))) return { ok: false, error: 'We couldn’t send the email. Try again in a moment.' };
   return { ok: true, id, to: maskEmail(email) };
 }
+
+// ---------- new players sign up with a username and an email ----------
+// The username is held for 10 minutes while they find the code. Invited players (their friends are waiting)
+// get the account straight away with the email marked "to confirm", and type the code after their first round.
+const holdKey = (key) => 'lc:hold:' + key;
+async function signupStart({ name: rawName, email: rawEmail, later, ref, token }) {
+  if (!Mailer.enabled()) return { ok: false, error: 'Email sign-up isn’t switched on yet.' };
+  const name = cleanName(rawName);
+  if (!NEW_NAME_RE.test(name)) return { ok: false, field: 'name', error: /\s/.test(name) ? 'No spaces in usernames.' : NEW_NAME_ERR, fix: fixName(name) };
+  const key = keyOf(name);
+  if (await get(K.acct(key))) return { ok: false, field: 'name', taken: true, error: `@${name} is taken. Pick another.`, suggestions: await suggestNames(name) };
+  const email = cleanEmail(rawEmail);
+  if (!email) return { ok: false, field: 'email', error: 'That doesn’t look like an email address.' };
+  const owner = await get(emailKey(email));
+  if (owner) { const oa = await get(K.acct(owner)); return { ok: false, field: 'email', emailTaken: true, owner: oa ? oa.name : null, error: oa ? `This email already belongs to @${oa.name}.` : 'That email is already on another username.' }; }
+  const held = await get(holdKey(key));
+  if (held && held !== email) return { ok: false, field: 'name', taken: true, error: `@${name} was just picked by someone else.`, suggestions: await suggestNames(name) };
+  if (later) {
+    const fresh = { name, created: Date.now(), pendingEmail: email };
+    await attachRef(fresh, key, ref, token);
+    if (!(await set(K.acct(key), fresh, { nx: true }))) return { ok: false, field: 'name', taken: true, error: `@${name} was just taken. Pick another.`, suggestions: await suggestNames(name) };
+    noteJoined(key, fresh.created);
+    const sent = await sendCode(email, name, { purpose: 'add', key }).catch(() => ({ ok: false }));
+    const sess = await newSession(key, fresh, true);
+    return { ...sess, confirm: sent.ok ? { id: sent.id, to: sent.to } : { to: maskEmail(email) } };
+  }
+  const sent = await sendCode(email, name, { purpose: 'signup', key, name, ref: ref || null });
+  if (!sent.ok) return sent;
+  await set(holdKey(key), email, { ex: CODE_TTL });
+  return { ...sent, name };
+}
 /** Check a code. 'add' saves the email on the account; 'signin' starts a session. */
-async function emailVerify({ id, code, key }) {
+async function emailVerify({ id, code, key, token }) {
   if (typeof id !== 'string' || !/^[a-f0-9]{24}$/.test(id)) return { ok: false, error: 'That code has expired. Ask for a new one.' };
   const c = await get('lc:code:' + id);
   if (!c) return { ok: false, error: 'That code has expired. Ask for a new one.' };
@@ -307,13 +347,22 @@ async function emailVerify({ id, code, key }) {
     return { ok: false, error: `That code isn’t right. ${CODE_TRIES - c.tries} ${CODE_TRIES - c.tries === 1 ? 'try' : 'tries'} left.` };
   }
   await del('lc:code:' + id);
+  if (c.purpose === 'signup') {
+    if (await get(K.acct(c.key))) return { ok: false, error: `@${c.name} was just taken. Go back and pick another username.` };
+    if (await get(emailKey(c.email))) return { ok: false, error: 'That email is already on another username.' };
+    const fresh = { name: c.name, created: Date.now(), email: c.email };
+    await attachRef(fresh, c.key, c.ref, token);
+    if (!(await set(K.acct(c.key), fresh, { nx: true }))) return { ok: false, error: `@${c.name} was just taken. Go back and pick another username.` };
+    await set(emailKey(c.email), c.key); await del(holdKey(c.key)); noteJoined(c.key, fresh.created);
+    return newSession(c.key, fresh, true);
+  }
   const acct = await get(K.acct(c.key)); if (!acct) return { ok: false, error: 'That player no longer exists.' };
   if (c.purpose === 'add') {
     if (key !== c.key) return { ok: false, error: 'Sign in as that player first.' };
     const owner = await get(emailKey(c.email));
     if (owner && owner !== c.key) return { ok: false, error: 'That email is already on another username.' };
     if (acct.email && acct.email !== c.email) await del(emailKey(acct.email));
-    acct.email = c.email; await set(K.acct(c.key), acct); await set(emailKey(c.email), c.key);
+    acct.email = c.email; delete acct.pendingEmail; await set(K.acct(c.key), acct); await set(emailKey(c.email), c.key);
     return { ok: true, added: true, to: maskEmail(c.email), protect: 'email' };
   }
   await del(K.fail(c.key));
@@ -338,7 +387,7 @@ async function fromSession(token) {
   const key = await get(K.sess(token));
   if (!key) return null;
   const acct = await get(K.acct(key));
-  return acct ? { key, name: acct.name, since: acct.created || 0, protect: protectOf(acct) } : null;
+  return acct ? { key, name: acct.name, since: acct.created || 0, protect: protectOf(acct), pending: acct.pendingEmail ? maskEmail(acct.pendingEmail) : null } : null;
 }
 async function logout(token) { if (typeof token === 'string' && /^[a-f0-9]{48}$/.test(token)) await del(K.sess(token)); }
 
@@ -543,8 +592,91 @@ async function newPlayers(days = 7, limit = 500) {
   return keys.map((k, i) => {
     const a = accts[i] || {};
     const days = seen.reduce((n, row) => n + (row[i] ? 1 : 0), 0);
-    return { name: a.name || k, joined: Number(a.created) || 0, protect: protectOf(a), email: a.email ? maskEmail(a.email) : null, games: Math.round(Math.max(played[i], wins[i])), wins: Math.round(wins[i]), lastGame: last[i] || 0, activeDays: days };
+    return { name: a.name || k, ref: a.ref ? names.get(a.ref) || a.ref : null, joined: Number(a.created) || 0, protect: protectOf(a), email: a.email ? maskEmail(a.email) : null, games: Math.round(Math.max(played[i], wins[i])), wins: Math.round(wins[i]), lastGame: last[i] || 0, activeDays: days };
   });
+}
+
+// ---------- friend rewards ----------
+// A new account remembers who brought it (whoever shared the link, else the table's host). It counts for them
+// once, when the new player finishes a game. Counts unlock a badge and a card back at 1, 3, 10 and 50.
+// Rewards show only on accounts with an email. Phones are remembered (hashed) so an account made on the
+// inviter's own phone doesn't count.
+const LEVELS = [
+  { n: 1, id: 'dealer', name: 'Dealer', back: 'midnight' }, { n: 3, id: 'boss', name: 'Table Boss', back: 'sunset' },
+  { n: 10, id: 'legend', name: 'Legend', back: 'gold' }, { n: 50, id: 'fame', name: 'Hall of Fame', back: 'holo' },
+];
+const BACKS = ['classic', 'midnight', 'sunset', 'gold', 'holo'];
+const levelOf = (n) => LEVELS.filter((x) => n >= x.n).pop() || null;
+const backsFor = (n) => ['classic', ...LEVELS.filter((x) => n >= x.n).map((x) => x.back)];
+const K_BROUGHT = 'lc:brought', K_REFS = (k) => 'lc:refs:' + k;
+const devKey = (token) => 'lc:dev:' + crypto.createHash('sha256').update('dev:' + token).digest('hex').slice(0, 24);
+async function addDevice(token, key) {
+  if (!token || !key) return;
+  if (r) { await r.sAdd(devKey(token), key); await r.expire(devKey(token), 400 * 864e2); return; }
+  const s0 = mem.kv.get(devKey(token)) || new Set(); s0.add(key); mem.kv.set(devKey(token), s0);
+}
+async function onDevice(token, key) {
+  if (!token) return false;
+  if (r) return !!(await r.sIsMember(devKey(token), key));
+  const s0 = mem.kv.get(devKey(token)); return !!(s0 && s0.has && s0.has(key));
+}
+async function attachRef(acct, newKey, ref, token) {
+  if (!ref || typeof ref !== 'object') return;
+  for (const raw of [ref.by, ref.host]) {
+    const k = raw && keyOf(cleanName(String(raw).replace(/^@/, '').slice(0, 30)));
+    if (!k || k === newKey || !(await get(K.acct(k)))) continue;
+    if (await onDevice(token, k)) { acct.refSkip = 'same_phone'; return; }
+    acct.ref = k; acct.refAt = Date.now();
+    await zadd(K_REFS(k), newKey, acct.refAt);
+    return;
+  }
+}
+/** A player finished a game: if someone brought them and it hasn't counted yet, count it now. */
+async function creditRef(key) {
+  const a = await get(K.acct(key));
+  if (!a || !a.ref || a.refDone) return null;
+  a.refDone = Date.now(); await set(K.acct(key), a);
+  await zincr(K_BROUGHT, a.ref, 1);
+  const n = Math.round(await zscore(K_BROUGHT, a.ref));
+  const lv = LEVELS.find((x) => x.n === n) || null;
+  return { ref: a.ref, friend: a.name, n, level: lv };
+}
+async function perksOf(key) {
+  const a = await get(K.acct(key)); if (!a) return { n: 0, lvl: null, back: 'classic', email: false };
+  const n = Math.round(await zscore(K_BROUGHT, key)), lv = a.email ? levelOf(n) : null;
+  return { n, lvl: lv ? lv.id : null, back: a.email && backsFor(n).includes(a.back) ? a.back : 'classic', email: !!a.email };
+}
+async function setBack(key, back) {
+  const a = await get(K.acct(key)); if (!a) return { ok: false, error: 'Sign in first.' };
+  if (!BACKS.includes(back)) return { ok: false, error: 'No such card back.' };
+  if (!a.email && back !== 'classic') return { ok: false, error: 'Add your email to use your rewards.' };
+  const n = Math.round(await zscore(K_BROUGHT, key));
+  if (!backsFor(n).includes(back)) return { ok: false, error: 'Bring more friends to unlock that one.' };
+  a.back = back; await set(K.acct(key), a);
+  return { ok: true, back };
+}
+/** Your rewards screen: the count, your level, your back, and everyone you brought (counted or not yet). */
+async function myFriends(key) {
+  const a = await get(K.acct(key)); if (!a) return { ok: false };
+  const n = Math.round(await zscore(K_BROUGHT, key));
+  let rows;
+  if (r) rows = (await r.zRangeWithScores(K_REFS(key), 0, 99, { REV: true })).map((x) => [x.value, x.score]);
+  else rows = [...(mem.z.get(K_REFS(key)) || new Map())].sort((x, y) => y[1] - x[1]).slice(0, 100);
+  const accts = await Promise.all(rows.map(([k]) => get(K.acct(k))));
+  const games = await Promise.all(rows.map(([k]) => zscore(K.played(ALL), k)));
+  const list = rows.map(([k, at], i) => ({ name: (accts[i] || {}).name || k, joined: at, counted: !!(accts[i] || {}).refDone, games: Math.round(games[i] || 0) }));
+  const lv = levelOf(n), next = LEVELS.find((x) => x.n > n) || null;
+  return { ok: true, n, email: !!a.email, level: lv ? { id: lv.id, name: lv.name } : null, next: next ? { id: next.id, name: next.name, n: next.n, back: next.back } : null,
+    back: a.email && backsFor(n).includes(a.back) ? a.back : 'classic', backs: a.email ? backsFor(n) : ['classic'], list };
+}
+/** Ranks → Inviters: who has brought the most friends. */
+async function inviters(limit = 50, mineKey = null) {
+  const rows = [...(await zall(K_BROUGHT, 500))].filter(([, n]) => n > 0);
+  const missing = rows.map(([k]) => k).filter((k) => !names.has(k));
+  for (const k of missing) await get(K.acct(k));
+  const out = rows.map(([k, n], i) => { const lv = levelOf(n); return { key: k, name: names.get(k) || k, n: Math.round(n), rank: i + 1, lvl: lv ? lv.id : null }; });
+  const res = out.slice(0, limit); res.mine = mineKey ? out.find((x) => x.key === mineKey) || null : null;
+  return res;
 }
 
 // ---------- personal table links: saylastcard.com/t/<slug> ----------
@@ -591,4 +723,4 @@ async function close() { if (r) { try { await flushChat(); await r.quit(); } cat
 // tests only: an account made under the older rules (names with spaces, PIN 1234)
 async function _legacy(name) { const salt = 'testsalt'; await set(K.acct(keyOf(name)), { name, salt, hash: await hashPin('1234', salt), created: Date.now() }); }
 
-module.exports = { _legacy, emailStart, emailVerify, setPinOnce, accountInfo, emailOn: () => Mailer.enabled(), slugOf, findBySlug, nameOfKey, noteMates, mates, isMate, init, login, checkName, fromSession, logout, recordResult, leaderboard, keyOf, persistent, close, savePush, pushSubs, dropPush, meta, setMeta, logChat, chatLog, allowPinReset, setNewPin, fbCreate, fbGet, fbList, fbUpdate, fbTodo, FB_STATUS, bumpStat, markActive, stats, newPlayers, GAMES };
+module.exports = { _legacy, emailStart, emailVerify, setPinOnce, accountInfo, emailOn: () => Mailer.enabled(), slugOf, findBySlug, nameOfKey, noteMates, mates, isMate, init, login, checkName, fromSession, logout, recordResult, leaderboard, keyOf, persistent, close, savePush, pushSubs, dropPush, meta, setMeta, logChat, chatLog, allowPinReset, setNewPin, fbCreate, fbGet, fbList, fbUpdate, fbTodo, FB_STATUS, bumpStat, markActive, stats, newPlayers, signupStart, addDevice, creditRef, perksOf, setBack, myFriends, inviters, LEVELS, GAMES };

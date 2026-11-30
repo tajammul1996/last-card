@@ -1212,6 +1212,78 @@ html:not(.booted) #home,html:not(.booted) #tabbar{display:none}
 .adm-plist .pc.email{background:rgba(61,220,132,.12);color:#8fe0b5}
 .adm-plist .pc.none{background:rgba(255,138,61,.12);color:#ffb27f}
 @media (max-width:420px){.adm-psum{grid-template-columns:repeat(2,minmax(0,1fr))}}
+
+/* ===== email first ===== */
+.si-alt{margin:0;text-align:center;color:var(--muted);font-size:14px}
+.si-alt .linkbtn{font-weight:800;color:var(--gold);min-height:44px}
+.typo{display:flex;align-items:center;gap:10px;padding:10px 12px;border-radius:12px;background:rgba(255,201,74,.1);border:1px solid rgba(255,201,74,.35);font-size:14px}
+.typo button{margin-left:auto;min-height:40px;padding:0 12px;border-radius:999px;border:0;background:var(--gold);color:#0f2a3f;font:800 13px var(--body);white-space:nowrap}
+.inp.warn{border:2px solid var(--gold)}
+.etaken{display:flex;flex-direction:column;gap:10px}
+.code-big6{letter-spacing:.5em;text-align:center;font:800 26px var(--display)}
+.helpbox{display:flex;flex-direction:column;gap:6px;padding:12px 14px;border-radius:14px;background:rgba(255,201,74,.08);border:1px solid rgba(255,201,74,.3)}
+.helpbox b{font-size:16px}.helpbox span{color:var(--soft);font-size:14px;line-height:1.45}
+
+/* keep your username: the card on Home and after a round */
+.keep2{display:flex;flex-direction:column;gap:10px;padding:16px;border-radius:20px;background:rgba(255,201,74,.08);border:1px solid rgba(255,201,74,.35)}
+.keep2 .k-top{display:flex;gap:12px;align-items:flex-start}
+.keep2 .k-top svg{color:var(--gold);flex:none;margin-top:2px}
+.keep2 b{font-size:17px}.keep2 p{margin:4px 0 0;color:var(--soft);font-size:14px;line-height:1.45}
+.keep2 .k-row{display:grid;grid-template-columns:minmax(0,1fr) auto;gap:8px}
+.keep2 .k-row .btn{min-height:52px;padding:0 18px}
+.keep2 .k-links{display:flex;justify-content:space-between;gap:10px}
+.keep2 .err{margin:0}
+.kstats{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:8px}
+.kstats div{display:flex;flex-direction:column;align-items:center;padding:10px 4px;border-radius:12px;background:rgba(245,239,227,.06)}
+.kstats b{font:800 22px var(--display);min-height:26px}.kstats span{font-size:11px;font-weight:700;color:var(--muted);text-transform:uppercase;letter-spacing:.06em}
+.big-ok{width:72px;height:72px;border-radius:999px;background:rgba(61,220,132,.15);color:#8fe0b5;display:grid;place-items:center;align-self:center}
+
+/* ===== friend rewards ===== */
+.card.back.art .face{padding:0;background:#0b1f33;overflow:hidden}
+.card.back.art .face svg{width:100%;height:100%;display:block}
+.mback{position:relative;display:inline-block;width:var(--w);height:calc(var(--w)*1.52);flex:none;vertical-align:middle}
+.mback .card{position:absolute;inset:0}
+.bdg{display:inline-grid;place-items:center;width:18px;height:18px;border-radius:999px;color:#0f2a3f;vertical-align:-3px;flex:none}
+.bdg svg{width:11px;height:11px}
+.bdg.lg{width:44px;height:44px}.bdg.lg svg{width:24px;height:24px}
+.bdg.xl{width:64px;height:64px;align-self:center}.bdg.xl svg{width:34px;height:34px}
+.bdg.off{background:rgba(245,239,227,.12);color:var(--muted)}
+.bdg.onav{position:absolute;left:-5px;bottom:-5px;width:16px;height:16px;border:2px solid var(--felt)}.bdg.onav svg{width:9px;height:9px}
+#lbPeriod{grid-template-columns:repeat(3,1fr)!important}
+#board.inv .lbhead{display:none}
+.frcard{display:flex;flex-direction:column;gap:14px;padding:16px;border-radius:20px;background:rgba(255,201,74,.07);border:1px solid rgba(255,201,74,.3)}
+.fr-head{display:flex;justify-content:space-between;align-items:baseline}
+.fr-head h2{font-size:20px;margin:0}
+.fr-n{font:800 28px var(--display);color:var(--gold)}
+.fr-levels{display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:4px}
+.fr-lv{display:flex;flex-direction:column;align-items:center;gap:5px;text-align:center}
+.fr-lv b{font-size:12px}.fr-lv span{font-size:11px;color:var(--muted)}
+.fr-prog{display:flex;flex-direction:column;gap:6px}.fr-prog p{margin:0;font-size:14px;color:var(--soft);line-height:1.4}.fr-prog b{color:var(--ink)}
+.frcard .bar,.lb-nudge .bar{display:block;height:8px;border-radius:999px;background:rgba(245,239,227,.12);overflow:hidden}
+.frcard .bar i,.lb-nudge .bar i{display:block;height:100%;border-radius:999px;background:var(--gold)}
+.fr-noemail{display:flex;flex-direction:column;gap:10px;align-items:flex-start}.fr-noemail p{margin:0;font-size:14px;color:var(--soft)}
+.fr-list{list-style:none;margin:0;padding:0;display:flex;flex-direction:column}
+.fr-list li{display:flex;align-items:center;gap:10px;min-height:52px}
+.fr-list .t{flex:1;min-width:0;display:flex;flex-direction:column}.fr-list .t b{font-size:15px}.fr-list .t span{font-size:13px;color:var(--muted)}
+.fr-ok{color:#8fe0b5;font-weight:800;font-size:13px;white-space:nowrap}.fr-wait{color:var(--gold);font-weight:800;font-size:13px;white-space:nowrap}
+.wa-btn{min-height:52px;background:#25d366;color:#052e16;border-color:transparent;gap:8px;font-weight:800}
+.yback{display:flex;align-items:center;gap:12px;min-height:64px;padding:8px 16px;border-radius:18px;background:rgba(245,239,227,.05);border:1px solid rgba(245,239,227,.08);color:inherit;font:inherit;text-align:left;width:100%}
+.yback .t{flex:1;display:flex;flex-direction:column}.yback .t b{font-size:15px}.yback .t span{font-size:13px;color:var(--muted)}
+.bk-grid{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:10px}
+.bk-opt{position:relative;display:flex;flex-direction:column;align-items:center;gap:6px;padding:12px 6px 10px;border-radius:18px;background:rgba(245,239,227,.05);border:2px solid transparent;color:inherit;font:inherit;text-align:center}
+.bk-opt.sel{border-color:var(--gold);background:rgba(255,201,74,.08)}
+.bk-opt b{font-size:14px}.bk-opt span{font-size:11px;color:var(--muted);line-height:1.25}
+.bk-opt .lock{position:absolute;top:8px;right:8px;color:var(--muted)}
+.bk-opt.lk .mback{filter:saturate(.35) brightness(.6)}
+.lb-nudge{display:flex;align-items:center;gap:12px;padding:10px 12px;border-radius:14px;background:rgba(15,42,63,.5)}
+.lb-nudge .t{flex:1;display:flex;flex-direction:column;gap:6px;font-size:14px}
+#backSheetCard{position:relative;overflow:hidden}
+.rw{display:flex;flex-direction:column;align-items:center;gap:12px;text-align:center;position:relative}
+.rw h2{font-size:28px;margin:0}
+.rw-who{display:flex;align-items:center;gap:8px;margin:6px 0 0;color:var(--soft);font-size:15px}
+.rw-backs{display:flex;align-items:center;gap:16px;color:var(--muted);font-size:22px}
+.rw-conf{position:absolute;inset:0;pointer-events:none}
+.rw-conf i{position:absolute;width:8px;height:12px;border-radius:2px;opacity:.9}
 </style>
 </head>
 <body>
@@ -1244,8 +1316,9 @@ html:not(.booted) #home,html:not(.booted) #tabbar{display:none}
           <h2 id="haT" class="sr">Pick a username</h2>
           <div id="homeAuthSlot"></div>
           <button class="btn ha-prac" id="haPractice" type="button"><svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="4" y="8" width="16" height="12" rx="3"/><path d="M12 4v4M9 13h.01M15 13h.01"/></svg>Or practise against the computer</button>
-          <p class="note ha-note" id="haNote">Played before? Type your email above to sign in.</p>
+          <p class="note ha-note" id="haNote" hidden></p>
         </section>
+        <div id="keepHome"></div>
         <div id="inviteBox"></div>
         <div id="rejoinBox"></div>
         <section class="mytable" id="newGameBox" aria-labelledby="ngh">
@@ -1349,7 +1422,7 @@ html:not(.booted) #home,html:not(.booted) #tabbar{display:none}
     <div class="board-filters">
       <div class="pills" id="lbGames" role="group" aria-label="Game"></div>
       <div class="seg" id="lbPeriod" role="group" aria-label="Time range" style="min-width:260px">
-        <button data-period="week" aria-pressed="true">This week</button><button data-period="all" aria-pressed="false">All time</button>
+        <button data-period="week" aria-pressed="true">This week</button><button data-period="all" aria-pressed="false">All time</button><button data-period="inviters" aria-pressed="false">Inviters</button>
       </div>
     </div>
     <div class="podium" id="podium" aria-label="Top three"></div>
@@ -1410,9 +1483,13 @@ html:not(.booted) #home,html:not(.booted) #tabbar{display:none}
       <div id="siBody" style="display:flex;flex-direction:column;gap:14px"></div>
       <p class="err" id="siErr" role="alert"></p>
       <button class="btn gold block" type="submit" id="siGo" style="min-height:54px;font-size:17px">Continue</button>
+      <div id="siAfter"></div>
     </form>
   </div>
 </div>
+
+<!-- card backs, and the moment a new one unlocks -->
+<div id="backSheet" class="sheet" hidden><div class="sheet-card" id="backSheetCard" role="dialog" aria-modal="true" aria-labelledby="bkT"></div></div>
 
 <!-- color picker -->
 <div class="sheet" id="picker" hidden>

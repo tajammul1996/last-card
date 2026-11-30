@@ -31,7 +31,7 @@ let idleTimer = null, idleAt = 0; // idle-close countdown
 let admData = null, admTimer = null, admTab = 'tables', adminWatching = null; // admin (see below)
 let view = 'home', curCode = null, G = null, boardFrom = 'home', boardGame = 'all', boardPeriod = 'week';
 let armedCall = false, seenV = -1, lastTopV = -1, pendingWild = null, scrollToPlayable = false;
-let chatMsgs = [], unread = 0, afterSignIn = null, recorded = null, authJoinLabel = '';
+let chatMsgs = [], unread = 0, afterSignIn = null, recorded = null, authJoinLabel = '', myRefs = null;
 // offline the Socket.IO script may be missing: a stand-in keeps the app (and practice) working
 const socket = typeof io === 'function' ? io({ transports: ['websocket', 'polling'] }) : { connected: false, on() {}, emit() {}, timeout() { return this; } };
 
@@ -128,7 +128,26 @@ function cardHTML(c, o) {
   const mid = wild ? (v === 'F' ? '+4' : '') : lab;
   return `<${tag} class="card ${o.cls || ''}${col === 'y' ? ' inky' : ''}" style="--w:${typeof o.w === 'string' ? o.w : (o.w || 64) + 'px'};--c:${CVAR[col]}" ${o.attrs || ''} aria-label="${esc(o.aria || cardName(c))}"><span class="face"><span class="ring ${wild ? 'ring-wild' : ''}"></span><span class="mid${wild ? ' mid-wild' : ''}${ul}">${esc(mid)}</span>${wild && v !== 'F' ? '<span class="corner tl"><i class="wdot"></i></span><span class="corner br"><i class="wdot"></i></span>' : `<span class="corner tl"><span class="${ul.trim()}">${esc(lab)}</span>${shapeSVG(col)}</span><span class="corner br${ul}">${esc(lab)}</span>`}</span></${tag}>`;
 }
-function backHTML(w, cls) { return `<div class="card back ${cls || ''}" style="--w:${typeof w === 'string' ? w : w + 'px'}"><span class="face"><span class="ring"></span><span class="wordmark">Last<br>Card</span></span></div>`; }
+function backHTML(w, cls, kind) {
+  const ww = typeof w === 'string' ? w : w + 'px';
+  if (kind && BACK_ART[kind]) return `<div class="card back art ${cls || ''}" style="--w:${ww}"><span class="face">${backSVG(kind)}</span></div>`;
+  return `<div class="card back ${cls || ''}" style="--w:${ww}"><span class="face"><span class="ring"></span><span class="wordmark">Last<br>Card</span></span></div>`;
+}
+/* ---------- friend rewards: card backs and badges ----------
+   Each back reads the same after a half turn. Ids get a fresh suffix per drawing so two on one page never clash. */
+const BACK_ART = {"midnight": "<defs><radialGradient id=\"mnG$U\" cx=\"50%\" cy=\"50%\" r=\"75%\"><stop offset=\"0\" stop-color=\"#1d4a73\"/><stop offset=\".55\" stop-color=\"#0d2741\"/><stop offset=\"1\" stop-color=\"#061220\"/></radialGradient></defs><rect width=\"100\" height=\"152\" fill=\"url(#mnG$U)\"/><circle cx=\"18\" cy=\"30\" r=\"0.9\" fill=\"#fbf3dc\" opacity=\"0.9\"/><circle cx=\"30\" cy=\"18\" r=\"0.6\" fill=\"#fbf3dc\" opacity=\"0.9\"/><circle cx=\"76\" cy=\"22\" r=\"0.8\" fill=\"#fbf3dc\" opacity=\"0.9\"/><circle cx=\"64\" cy=\"40\" r=\"0.5\" fill=\"#fbf3dc\" opacity=\"0.9\"/><circle cx=\"22\" cy=\"52\" r=\"0.5\" fill=\"#fbf3dc\" opacity=\"0.9\"/><circle cx=\"84\" cy=\"46\" r=\"0.7\" fill=\"#fbf3dc\" opacity=\"0.9\"/><circle cx=\"40\" cy=\"30\" r=\"0.4\" fill=\"#fbf3dc\" opacity=\"0.9\"/><circle cx=\"12\" cy=\"70\" r=\"0.6\" fill=\"#fbf3dc\" opacity=\"0.9\"/><circle cx=\"88\" cy=\"64\" r=\"0.4\" fill=\"#fbf3dc\" opacity=\"0.9\"/><circle cx=\"82\" cy=\"122\" r=\"0.9\" fill=\"#fbf3dc\" opacity=\"0.9\"/><circle cx=\"70\" cy=\"134\" r=\"0.6\" fill=\"#fbf3dc\" opacity=\"0.9\"/><circle cx=\"24\" cy=\"130\" r=\"0.8\" fill=\"#fbf3dc\" opacity=\"0.9\"/><circle cx=\"36\" cy=\"112\" r=\"0.5\" fill=\"#fbf3dc\" opacity=\"0.9\"/><circle cx=\"78\" cy=\"100\" r=\"0.5\" fill=\"#fbf3dc\" opacity=\"0.9\"/><circle cx=\"16\" cy=\"106\" r=\"0.7\" fill=\"#fbf3dc\" opacity=\"0.9\"/><circle cx=\"60\" cy=\"122\" r=\"0.4\" fill=\"#fbf3dc\" opacity=\"0.9\"/><circle cx=\"88\" cy=\"82\" r=\"0.6\" fill=\"#fbf3dc\" opacity=\"0.9\"/><circle cx=\"12\" cy=\"88\" r=\"0.4\" fill=\"#fbf3dc\" opacity=\"0.9\"/><path d=\"M28 36.8L28.89 39.10L31.2 40L28.89 40.89L28 43.2L27.10 40.89L24.8 40L27.10 39.10Z\" fill=\"#fbf3dc\"/><path d=\"M72 108.8L72.89 111.10L75.2 112L72.89 112.89L72 115.2L71.10 112.89L68.8 112L71.10 111.10Z\" fill=\"#fbf3dc\"/><path d=\"M80 32L80.56 33.44L82 34L80.56 34.56L80 36L79.44 34.56L78 34L79.44 33.44Z\" fill=\"#ffc94a\"/><path d=\"M20 116L20.56 117.44L22 118L20.56 118.56L20 120L19.44 118.56L18 118L19.44 117.44Z\" fill=\"#ffc94a\"/><rect x=\"6.5\" y=\"6.5\" width=\"87\" height=\"139\" rx=\"6\" fill=\"none\" stroke=\"#ffc94a\" stroke-width=\".9\" opacity=\".55\"/><path d=\"M12 22 Q12 12 22 12\" stroke=\"#ffc94a\" stroke-width=\"1.1\" fill=\"none\" opacity=\".8\"/><circle cx=\"12.5\" cy=\"12.5\" r=\"1.4\" fill=\"#ffc94a\"/><g transform=\"rotate(180 50 76)\"><path d=\"M12 22 Q12 12 22 12\" stroke=\"#ffc94a\" stroke-width=\"1.1\" fill=\"none\" opacity=\".8\"/><circle cx=\"12.5\" cy=\"12.5\" r=\"1.4\" fill=\"#ffc94a\"/></g><g transform=\"translate(100 0) scale(-1 1)\"><path d=\"M12 22 Q12 12 22 12\" stroke=\"#ffc94a\" stroke-width=\"1.1\" fill=\"none\" opacity=\".8\"/><circle cx=\"12.5\" cy=\"12.5\" r=\"1.4\" fill=\"#ffc94a\"/></g><g transform=\"translate(0 152) scale(1 -1)\"><path d=\"M12 22 Q12 12 22 12\" stroke=\"#ffc94a\" stroke-width=\"1.1\" fill=\"none\" opacity=\".8\"/><circle cx=\"12.5\" cy=\"12.5\" r=\"1.4\" fill=\"#ffc94a\"/></g><circle cx=\"50\" cy=\"76\" r=\"22\" fill=\"#081a2c\" stroke=\"#ffc94a\" stroke-width=\"1.3\"/><circle cx=\"50\" cy=\"76\" r=\"25.5\" fill=\"none\" stroke=\"#ffc94a\" stroke-width=\".5\" stroke-dasharray=\"1.2 2.2\" opacity=\".8\"/><mask id=\"mnM$U\"><rect width=\"100\" height=\"152\" fill=\"#fff\"/><circle cx=\"56\" cy=\"71\" r=\"11\" fill=\"#000\"/></mask><circle cx=\"50\" cy=\"76\" r=\"12\" fill=\"#ffc94a\" mask=\"url(#mnM$U)\"/><path d=\"M60 63.6L60.67 65.32L62.4 66L60.67 66.67L60 68.4L59.32 66.67L57.6 66L59.32 65.32Z\" fill=\"#fbf3dc\"/>", "sunset": "<defs><linearGradient id=\"ssSky$U\" x1=\"0\" y1=\"0\" x2=\"0\" y2=\"1\"><stop offset=\"0\" stop-color=\"#2a0f3d\"/><stop offset=\".3\" stop-color=\"#7a1f6b\"/><stop offset=\".5\" stop-color=\"#ff6b4a\"/><stop offset=\".5\" stop-color=\"#1d1236\"/><stop offset=\"1\" stop-color=\"#0d0a24\"/></linearGradient><linearGradient id=\"ssSun$U\" x1=\"0\" y1=\"0\" x2=\"0\" y2=\"1\"><stop offset=\"0\" stop-color=\"#ffe27a\"/><stop offset=\"1\" stop-color=\"#ff5f6d\"/></linearGradient><clipPath id=\"ssTop$U\"><rect width=\"100\" height=\"76\"/></clipPath></defs><rect width=\"100\" height=\"152\" fill=\"url(#ssSky$U)\"/><circle cx=\"14\" cy=\"14\" r=\"0.6\" fill=\"#ffe9d6\" opacity=\"0.8\"/><circle cx=\"30\" cy=\"24\" r=\"0.5\" fill=\"#ffe9d6\" opacity=\"0.8\"/><circle cx=\"82\" cy=\"12\" r=\"0.7\" fill=\"#ffe9d6\" opacity=\"0.8\"/><circle cx=\"70\" cy=\"28\" r=\"0.4\" fill=\"#ffe9d6\" opacity=\"0.8\"/><circle cx=\"90\" cy=\"34\" r=\"0.5\" fill=\"#ffe9d6\" opacity=\"0.8\"/><circle cx=\"86\" cy=\"138\" r=\"0.6\" fill=\"#ffe9d6\" opacity=\"0.8\"/><circle cx=\"70\" cy=\"128\" r=\"0.5\" fill=\"#ffe9d6\" opacity=\"0.8\"/><circle cx=\"18\" cy=\"140\" r=\"0.7\" fill=\"#ffe9d6\" opacity=\"0.8\"/><circle cx=\"30\" cy=\"124\" r=\"0.4\" fill=\"#ffe9d6\" opacity=\"0.8\"/><circle cx=\"10\" cy=\"118\" r=\"0.5\" fill=\"#ffe9d6\" opacity=\"0.8\"/><g clip-path=\"url(#ssTop$U)\"><circle cx=\"50\" cy=\"76\" r=\"27\" fill=\"url(#ssSun$U)\"/><rect x=\"20\" y=\"56.0\" width=\"60\" height=\"0.8\" fill=\"#5a1450\"/><rect x=\"20\" y=\"59.6\" width=\"60\" height=\"1.25\" fill=\"#5a1450\"/><rect x=\"20\" y=\"63.2\" width=\"60\" height=\"1.70\" fill=\"#5a1450\"/><rect x=\"20\" y=\"66.8\" width=\"60\" height=\"2.15\" fill=\"#5a1450\"/></g><path d=\"M0 72 L14 67 L26 71 L38 66 L50 70 L62 65 L74 70 L86 67 L100 71 L100 76 L0 76Z\" fill=\"#2a0f3d\"/><rect x=\"0\" y=\"75.5\" width=\"100\" height=\"1\" fill=\"#ffb347\" opacity=\".9\"/><rect x=\"28.0\" y=\"80\" width=\"44\" height=\"1.6\" rx=\".8\" fill=\"#ffb347\" opacity=\"0.75\"/><rect x=\"32.0\" y=\"86\" width=\"36\" height=\"1.6\" rx=\".8\" fill=\"#ffb347\" opacity=\"0.65\"/><rect x=\"35.0\" y=\"92\" width=\"30\" height=\"1.6\" rx=\".8\" fill=\"#ffb347\" opacity=\"0.55\"/><rect x=\"39.0\" y=\"98\" width=\"22\" height=\"1.6\" rx=\".8\" fill=\"#ffb347\" opacity=\"0.44\"/><rect x=\"42.0\" y=\"104\" width=\"16\" height=\"1.6\" rx=\".8\" fill=\"#ffb347\" opacity=\"0.35\"/><rect x=\"45.0\" y=\"110\" width=\"10\" height=\"1.6\" rx=\".8\" fill=\"#ffb347\" opacity=\"0.25\"/><rect x=\"6.5\" y=\"6.5\" width=\"87\" height=\"139\" rx=\"6\" fill=\"none\" stroke=\"#ffe9d6\" stroke-width=\".8\" opacity=\".5\"/><text x=\"50\" y=\"138\" text-anchor=\"middle\" font-family=\"Bricolage Grotesque, sans-serif\" font-weight=\"800\" font-size=\"8\" letter-spacing=\"2\" fill=\"#ffd9a0\" opacity=\".9\">LAST CARD</text><text x=\"50\" y=\"20\" text-anchor=\"middle\" font-family=\"Bricolage Grotesque, sans-serif\" font-weight=\"800\" font-size=\"8\" letter-spacing=\"2\" fill=\"#ffd9a0\" opacity=\".9\" transform=\"rotate(180 50 17.3)\">LAST CARD</text>", "gold": "<defs><radialGradient id=\"gdG$U\" cx=\"50%\" cy=\"50%\" r=\"70%\"><stop offset=\"0\" stop-color=\"#174463\"/><stop offset=\"1\" stop-color=\"#0a1d2c\"/></radialGradient><linearGradient id=\"gdF$U\" x1=\"0\" y1=\"0\" x2=\"1\" y2=\"1\"><stop offset=\"0\" stop-color=\"#fff1b8\"/><stop offset=\".45\" stop-color=\"#ffc94a\"/><stop offset=\"1\" stop-color=\"#b8862a\"/></linearGradient><clipPath id=\"gdC$U\"><rect x=\"7\" y=\"7\" width=\"86\" height=\"138\" rx=\"5\"/></clipPath></defs><rect width=\"100\" height=\"152\" fill=\"url(#gdG$U)\"/><g clip-path=\"url(#gdC$U)\"><line x1=\"50\" y1=\"76\" x2=\"170.0\" y2=\"76.0\" stroke=\"#ffc94a\" stroke-width=\"1.1\" opacity=\"0.5\"/><line x1=\"50\" y1=\"76\" x2=\"168.17\" y2=\"96.83\" stroke=\"#ffc94a\" stroke-width=\"0.45\" opacity=\"0.3\"/><line x1=\"50\" y1=\"76\" x2=\"162.76\" y2=\"117.04\" stroke=\"#ffc94a\" stroke-width=\"1.1\" opacity=\"0.5\"/><line x1=\"50\" y1=\"76\" x2=\"153.92\" y2=\"136.0\" stroke=\"#ffc94a\" stroke-width=\"0.45\" opacity=\"0.3\"/><line x1=\"50\" y1=\"76\" x2=\"141.92\" y2=\"153.13\" stroke=\"#ffc94a\" stroke-width=\"1.1\" opacity=\"0.5\"/><line x1=\"50\" y1=\"76\" x2=\"127.13\" y2=\"167.92\" stroke=\"#ffc94a\" stroke-width=\"0.45\" opacity=\"0.3\"/><line x1=\"50\" y1=\"76\" x2=\"110.00\" y2=\"179.92\" stroke=\"#ffc94a\" stroke-width=\"1.1\" opacity=\"0.5\"/><line x1=\"50\" y1=\"76\" x2=\"91.04\" y2=\"188.76\" stroke=\"#ffc94a\" stroke-width=\"0.45\" opacity=\"0.3\"/><line x1=\"50\" y1=\"76\" x2=\"70.83\" y2=\"194.17\" stroke=\"#ffc94a\" stroke-width=\"1.1\" opacity=\"0.5\"/><line x1=\"50\" y1=\"76\" x2=\"50.00\" y2=\"196.0\" stroke=\"#ffc94a\" stroke-width=\"0.45\" opacity=\"0.3\"/><line x1=\"50\" y1=\"76\" x2=\"29.16\" y2=\"194.17\" stroke=\"#ffc94a\" stroke-width=\"1.1\" opacity=\"0.5\"/><line x1=\"50\" y1=\"76\" x2=\"8.95\" y2=\"188.76\" stroke=\"#ffc94a\" stroke-width=\"0.45\" opacity=\"0.3\"/><line x1=\"50\" y1=\"76\" x2=\"-9.99\" y2=\"179.92\" stroke=\"#ffc94a\" stroke-width=\"1.1\" opacity=\"0.5\"/><line x1=\"50\" y1=\"76\" x2=\"-27.13\" y2=\"167.92\" stroke=\"#ffc94a\" stroke-width=\"0.45\" opacity=\"0.3\"/><line x1=\"50\" y1=\"76\" x2=\"-41.92\" y2=\"153.13\" stroke=\"#ffc94a\" stroke-width=\"1.1\" opacity=\"0.5\"/><line x1=\"50\" y1=\"76\" x2=\"-53.92\" y2=\"136.00\" stroke=\"#ffc94a\" stroke-width=\"0.45\" opacity=\"0.3\"/><line x1=\"50\" y1=\"76\" x2=\"-62.76\" y2=\"117.04\" stroke=\"#ffc94a\" stroke-width=\"1.1\" opacity=\"0.5\"/><line x1=\"50\" y1=\"76\" x2=\"-68.17\" y2=\"96.83\" stroke=\"#ffc94a\" stroke-width=\"0.45\" opacity=\"0.3\"/><line x1=\"50\" y1=\"76\" x2=\"-70.0\" y2=\"76.00\" stroke=\"#ffc94a\" stroke-width=\"1.1\" opacity=\"0.5\"/><line x1=\"50\" y1=\"76\" x2=\"-68.17\" y2=\"55.16\" stroke=\"#ffc94a\" stroke-width=\"0.45\" opacity=\"0.3\"/><line x1=\"50\" y1=\"76\" x2=\"-62.76\" y2=\"34.95\" stroke=\"#ffc94a\" stroke-width=\"1.1\" opacity=\"0.5\"/><line x1=\"50\" y1=\"76\" x2=\"-53.92\" y2=\"15.99\" stroke=\"#ffc94a\" stroke-width=\"0.45\" opacity=\"0.3\"/><line x1=\"50\" y1=\"76\" x2=\"-41.92\" y2=\"-1.13\" stroke=\"#ffc94a\" stroke-width=\"1.1\" opacity=\"0.5\"/><line x1=\"50\" y1=\"76\" x2=\"-27.13\" y2=\"-15.92\" stroke=\"#ffc94a\" stroke-width=\"0.45\" opacity=\"0.3\"/><line x1=\"50\" y1=\"76\" x2=\"-10.00\" y2=\"-27.92\" stroke=\"#ffc94a\" stroke-width=\"1.1\" opacity=\"0.5\"/><line x1=\"50\" y1=\"76\" x2=\"8.95\" y2=\"-36.76\" stroke=\"#ffc94a\" stroke-width=\"0.45\" opacity=\"0.3\"/><line x1=\"50\" y1=\"76\" x2=\"29.16\" y2=\"-42.17\" stroke=\"#ffc94a\" stroke-width=\"1.1\" opacity=\"0.5\"/><line x1=\"50\" y1=\"76\" x2=\"49.99\" y2=\"-44.0\" stroke=\"#ffc94a\" stroke-width=\"0.45\" opacity=\"0.3\"/><line x1=\"50\" y1=\"76\" x2=\"70.83\" y2=\"-42.17\" stroke=\"#ffc94a\" stroke-width=\"1.1\" opacity=\"0.5\"/><line x1=\"50\" y1=\"76\" x2=\"91.04\" y2=\"-36.76\" stroke=\"#ffc94a\" stroke-width=\"0.45\" opacity=\"0.3\"/><line x1=\"50\" y1=\"76\" x2=\"109.99\" y2=\"-27.92\" stroke=\"#ffc94a\" stroke-width=\"1.1\" opacity=\"0.5\"/><line x1=\"50\" y1=\"76\" x2=\"127.13\" y2=\"-15.92\" stroke=\"#ffc94a\" stroke-width=\"0.45\" opacity=\"0.3\"/><line x1=\"50\" y1=\"76\" x2=\"141.92\" y2=\"-1.13\" stroke=\"#ffc94a\" stroke-width=\"1.1\" opacity=\"0.5\"/><line x1=\"50\" y1=\"76\" x2=\"153.92\" y2=\"16.00\" stroke=\"#ffc94a\" stroke-width=\"0.45\" opacity=\"0.3\"/><line x1=\"50\" y1=\"76\" x2=\"162.76\" y2=\"34.95\" stroke=\"#ffc94a\" stroke-width=\"1.1\" opacity=\"0.5\"/><line x1=\"50\" y1=\"76\" x2=\"168.17\" y2=\"55.16\" stroke=\"#ffc94a\" stroke-width=\"0.45\" opacity=\"0.3\"/></g><path d=\"M7 13 A 6 6 0 0 0 13 7\" stroke=\"#ffc94a\" stroke-width=\".9\" fill=\"none\" opacity=\"0.7\"/><path d=\"M7 17 A 10 10 0 0 0 17 7\" stroke=\"#ffc94a\" stroke-width=\".9\" fill=\"none\" opacity=\"0.56\"/><path d=\"M7 21 A 14 14 0 0 0 21 7\" stroke=\"#ffc94a\" stroke-width=\".9\" fill=\"none\" opacity=\"0.43\"/><path d=\"M7 25 A 18 18 0 0 0 25 7\" stroke=\"#ffc94a\" stroke-width=\".9\" fill=\"none\" opacity=\"0.30\"/><path d=\"M7 7 L7 25 A18 18 0 0 0 25 7Z\" fill=\"#ffc94a\" opacity=\".12\"/><g transform=\"rotate(180 50 76)\"><path d=\"M7 13 A 6 6 0 0 0 13 7\" stroke=\"#ffc94a\" stroke-width=\".9\" fill=\"none\" opacity=\"0.7\"/><path d=\"M7 17 A 10 10 0 0 0 17 7\" stroke=\"#ffc94a\" stroke-width=\".9\" fill=\"none\" opacity=\"0.56\"/><path d=\"M7 21 A 14 14 0 0 0 21 7\" stroke=\"#ffc94a\" stroke-width=\".9\" fill=\"none\" opacity=\"0.43\"/><path d=\"M7 25 A 18 18 0 0 0 25 7\" stroke=\"#ffc94a\" stroke-width=\".9\" fill=\"none\" opacity=\"0.30\"/><path d=\"M7 7 L7 25 A18 18 0 0 0 25 7Z\" fill=\"#ffc94a\" opacity=\".12\"/></g><g transform=\"translate(100 0) scale(-1 1)\"><path d=\"M7 13 A 6 6 0 0 0 13 7\" stroke=\"#ffc94a\" stroke-width=\".9\" fill=\"none\" opacity=\"0.7\"/><path d=\"M7 17 A 10 10 0 0 0 17 7\" stroke=\"#ffc94a\" stroke-width=\".9\" fill=\"none\" opacity=\"0.56\"/><path d=\"M7 21 A 14 14 0 0 0 21 7\" stroke=\"#ffc94a\" stroke-width=\".9\" fill=\"none\" opacity=\"0.43\"/><path d=\"M7 25 A 18 18 0 0 0 25 7\" stroke=\"#ffc94a\" stroke-width=\".9\" fill=\"none\" opacity=\"0.30\"/><path d=\"M7 7 L7 25 A18 18 0 0 0 25 7Z\" fill=\"#ffc94a\" opacity=\".12\"/></g><g transform=\"translate(0 152) scale(1 -1)\"><path d=\"M7 13 A 6 6 0 0 0 13 7\" stroke=\"#ffc94a\" stroke-width=\".9\" fill=\"none\" opacity=\"0.7\"/><path d=\"M7 17 A 10 10 0 0 0 17 7\" stroke=\"#ffc94a\" stroke-width=\".9\" fill=\"none\" opacity=\"0.56\"/><path d=\"M7 21 A 14 14 0 0 0 21 7\" stroke=\"#ffc94a\" stroke-width=\".9\" fill=\"none\" opacity=\"0.43\"/><path d=\"M7 25 A 18 18 0 0 0 25 7\" stroke=\"#ffc94a\" stroke-width=\".9\" fill=\"none\" opacity=\"0.30\"/><path d=\"M7 7 L7 25 A18 18 0 0 0 25 7Z\" fill=\"#ffc94a\" opacity=\".12\"/></g><rect x=\"4.5\" y=\"4.5\" width=\"91\" height=\"143\" rx=\"7\" fill=\"none\" stroke=\"url(#gdF$U)\" stroke-width=\"1.6\"/><rect x=\"7.5\" y=\"7.5\" width=\"85\" height=\"137\" rx=\"5\" fill=\"none\" stroke=\"#ffc94a\" stroke-width=\".6\" opacity=\".8\"/><path d=\"M50 46 L76 76 L50 106 L24 76Z\" fill=\"#0a1d2c\" stroke=\"url(#gdF$U)\" stroke-width=\"2\"/><path d=\"M50 52 L70 76 L50 100 L30 76Z\" fill=\"none\" stroke=\"#ffc94a\" stroke-width=\".6\"/><text x=\"50\" y=\"82.5\" text-anchor=\"middle\" font-family=\"Bricolage Grotesque, sans-serif\" font-weight=\"800\" font-size=\"17\" fill=\"url(#gdF$U)\">LC</text>", "holo": "<defs><linearGradient id=\"hoG$U\" x1=\"0\" y1=\"0\" x2=\"1\" y2=\"1\"><stop offset=\"0\" stop-color=\"#8f6bff\"/><stop offset=\".25\" stop-color=\"#4fc3f7\"/><stop offset=\".45\" stop-color=\"#7ef0d4\"/><stop offset=\".65\" stop-color=\"#ffe17a\"/><stop offset=\".85\" stop-color=\"#ff8ad8\"/><stop offset=\"1\" stop-color=\"#8f6bff\"/></linearGradient><radialGradient id=\"hoR$U\" cx=\"50%\" cy=\"50%\" r=\"60%\"><stop offset=\"0\" stop-color=\"#fff\" stop-opacity=\".55\"/><stop offset=\"1\" stop-color=\"#fff\" stop-opacity=\"0\"/></radialGradient></defs><rect width=\"100\" height=\"152\" fill=\"url(#hoG$U)\"/><rect x=\"-60\" y=\"-20\" width=\"5\" height=\"200\" fill=\"#fff\" opacity=\"0.1\" transform=\"rotate(28 50 76)\"/><rect x=\"-46\" y=\"-20\" width=\"5\" height=\"200\" fill=\"#fff\" opacity=\"0.16\" transform=\"rotate(28 50 76)\"/><rect x=\"-32\" y=\"-20\" width=\"5\" height=\"200\" fill=\"#fff\" opacity=\"0.22\" transform=\"rotate(28 50 76)\"/><rect x=\"-18\" y=\"-20\" width=\"5\" height=\"200\" fill=\"#fff\" opacity=\"0.1\" transform=\"rotate(28 50 76)\"/><rect x=\"-4\" y=\"-20\" width=\"5\" height=\"200\" fill=\"#fff\" opacity=\"0.16\" transform=\"rotate(28 50 76)\"/><rect x=\"10\" y=\"-20\" width=\"5\" height=\"200\" fill=\"#fff\" opacity=\"0.22\" transform=\"rotate(28 50 76)\"/><rect x=\"24\" y=\"-20\" width=\"5\" height=\"200\" fill=\"#fff\" opacity=\"0.1\" transform=\"rotate(28 50 76)\"/><rect x=\"38\" y=\"-20\" width=\"5\" height=\"200\" fill=\"#fff\" opacity=\"0.16\" transform=\"rotate(28 50 76)\"/><rect x=\"52\" y=\"-20\" width=\"5\" height=\"200\" fill=\"#fff\" opacity=\"0.22\" transform=\"rotate(28 50 76)\"/><rect x=\"66\" y=\"-20\" width=\"5\" height=\"200\" fill=\"#fff\" opacity=\"0.1\" transform=\"rotate(28 50 76)\"/><rect x=\"80\" y=\"-20\" width=\"5\" height=\"200\" fill=\"#fff\" opacity=\"0.16\" transform=\"rotate(28 50 76)\"/><rect x=\"94\" y=\"-20\" width=\"5\" height=\"200\" fill=\"#fff\" opacity=\"0.22\" transform=\"rotate(28 50 76)\"/><rect x=\"108\" y=\"-20\" width=\"5\" height=\"200\" fill=\"#fff\" opacity=\"0.1\" transform=\"rotate(28 50 76)\"/><rect x=\"122\" y=\"-20\" width=\"5\" height=\"200\" fill=\"#fff\" opacity=\"0.16\" transform=\"rotate(28 50 76)\"/><rect x=\"136\" y=\"-20\" width=\"5\" height=\"200\" fill=\"#fff\" opacity=\"0.22\" transform=\"rotate(28 50 76)\"/><rect x=\"150\" y=\"-20\" width=\"5\" height=\"200\" fill=\"#fff\" opacity=\"0.1\" transform=\"rotate(28 50 76)\"/><rect width=\"100\" height=\"152\" fill=\"url(#hoR$U)\"/><rect x=\"6.5\" y=\"6.5\" width=\"87\" height=\"139\" rx=\"6\" fill=\"none\" stroke=\"#fff\" stroke-width=\"1\" opacity=\".85\"/><polygon points=\"50.00,52.00 53.44,67.69 66.97,59.03 58.31,72.56 74.00,76.00 58.31,79.44 66.97,92.97 53.44,84.31 50.00,100.00 46.56,84.31 33.03,92.97 41.69,79.44 26.00,76.00 41.69,72.56 33.03,59.03 46.56,67.69\" fill=\"#fff\" opacity=\".92\"/><polygon points=\"50.00,52.00 53.44,67.69 66.97,59.03 58.31,72.56 74.00,76.00 58.31,79.44 66.97,92.97 53.44,84.31 50.00,100.00 46.56,84.31 33.03,92.97 41.69,79.44 26.00,76.00 41.69,72.56 33.03,59.03 46.56,67.69\" fill=\"none\" stroke=\"#5b3fd6\" stroke-width=\".8\" opacity=\".6\" transform=\"translate(0 0)\"/><text x=\"50\" y=\"80.5\" text-anchor=\"middle\" font-family=\"Bricolage Grotesque, sans-serif\" font-weight=\"800\" font-size=\"11\" fill=\"#3b2aa8\">LC</text><path d=\"M22 22L23.12 24.88L26 26L23.12 27.12L22 30L20.88 27.12L18 26L20.88 24.88Z\" fill=\"#fff\"/><path d=\"M78 122L79.12 124.88L82 126L79.12 127.12L78 130L76.88 127.12L74 126L76.88 124.88Z\" fill=\"#fff\"/><path d=\"M80 27.6L80.67 29.32L82.4 30L80.67 30.67L80 32.4L79.32 30.67L77.6 30L79.32 29.32Z\" fill=\"#fff\"/><path d=\"M20 119.6L20.67 121.32L22.4 122L20.67 122.67L20 124.4L19.32 122.67L17.6 122L19.32 121.32Z\" fill=\"#fff\"/><path d=\"M30 98.2L30.50 99.49L31.8 100L30.50 100.50L30 101.8L29.49 100.50L28.2 100L29.49 99.49Z\" fill=\"#fff\"/><path d=\"M70 50.2L70.50 51.49L71.8 52L70.50 52.50L70 53.8L69.49 52.50L68.2 52L69.49 51.49Z\" fill=\"#fff\"/>"};
+let backUid = 0;
+function backSVG(kind) { const a = BACK_ART[kind]; if (!a) return ''; const u = 'k' + (++backUid); return `<svg viewBox="0 0 100 152" preserveAspectRatio="none" aria-hidden="true">${a.replace(/\$U/g, u)}</svg>`; }
+const BACK_NAMES = { classic: 'Classic', midnight: 'Midnight', sunset: 'Sunset', gold: 'Gold', holo: 'Holo' };
+const LEVELS = [
+  { n: 1, id: 'dealer', name: 'Dealer', back: 'midnight', bg: '#d39a62' }, { n: 3, id: 'boss', name: 'Table Boss', back: 'sunset', bg: '#cfd9e2' },
+  { n: 10, id: 'legend', name: 'Legend', back: 'gold', bg: '#ffc94a' }, { n: 50, id: 'fame', name: 'Hall of Fame', back: 'holo', bg: 'linear-gradient(135deg,#b69cff,#6ee7f2 50%,#ffc94a)' },
+];
+const LV = Object.fromEntries(LEVELS.map((x) => [x.id, x]));
+const STAR_SVG = '<svg viewBox="0 0 24 24" fill="currentColor" aria-hidden="true"><path d="M12 2.5l2.9 6 6.6.9-4.8 4.6 1.2 6.5L12 17.4l-5.9 3.1 1.2-6.5L2.5 9.4l6.6-.9z"/></svg>';
+function badgeHTML(lvl, cls, off) { const l = LV[lvl]; if (!l) return ''; return `<span class="bdg ${cls || ''} ${off ? 'off' : ''}" style="background:${off ? '' : l.bg}" role="img" aria-label="${l.name} badge">${STAR_SVG}</span>`; }
+function miniBack(kind, w) { return `<span class="mback" style="--w:${w}px">${kind === 'classic' ? backHTML(w) : backHTML(w, '', kind)}</span>`; }
+const lvlOf = (u) => { const p = G && (G.players || []).find((x) => x.id === u); return p && p.lvl; };
 
 /* ---------- server calls ---------- */
 // calls made while the connection is still coming up wait for it (up to 12 s) instead of failing at once
@@ -177,7 +196,7 @@ async function withBusy(btn, verb, fn) {
 }
 
 /* ---------- screens + routing ---------- */
-const SHEETS = ['signin', 'picker', 'menu', 'rules', 'howto', 'practice', 'iosInstall', 'leaveSheet', 'joinSheet', 'startSheet', 'inviteSheet', 'keepSheet', 'admThread'];
+const SHEETS = ['backSheet', 'signin', 'picker', 'menu', 'rules', 'howto', 'practice', 'iosInstall', 'leaveSheet', 'joinSheet', 'startSheet', 'inviteSheet', 'keepSheet', 'admThread'];
 function closeSheets(except) { for (const id of SHEETS) if (id !== except) $('#' + id).hidden = true; $('#reactPop').hidden = true; }
 function show(v) {
   if (v !== 'game' && practice) endPractice();
@@ -220,7 +239,18 @@ document.addEventListener('click', (e) => {
    (The old "I'm new / I've played before" choice made people pick wrong and create a second name.)
    Names used on this phone show as one-tap buttons, and claiming a new name on a phone that
    already played as someone else asks once whether that's you. */
-let authStep = 'name', authName = '', authInfo = null, guardOk = false, checkTimer = null, checkSeq = 0, emailOn = false;
+let authStep = 'name', authName = '', authInfo = null, guardOk = false, checkTimer = null, emailTimer = null, checkSeq = 0, emailOn = false, authEmail = '', typoSeen = '';
+// common slips in the part after @, fixed with one tap before any code goes out
+const DOMAIN_FIX = { 'gmial.com': 'gmail.com', 'gmai.com': 'gmail.com', 'gmal.com': 'gmail.com', 'gamil.com': 'gmail.com', 'gnail.com': 'gmail.com', 'gmail.co': 'gmail.com', 'gmail.con': 'gmail.com', 'gmaill.com': 'gmail.com', 'gmail.cm': 'gmail.com', 'gmali.com': 'gmail.com',
+  'hotmial.com': 'hotmail.com', 'hotmal.com': 'hotmail.com', 'hotmail.co': 'hotmail.com', 'hotmail.con': 'hotmail.com', 'yaho.com': 'yahoo.com', 'yahooo.com': 'yahoo.com', 'yahoo.con': 'yahoo.com', 'yhoo.com': 'yahoo.com',
+  'outlok.com': 'outlook.com', 'outloo.com': 'outlook.com', 'outlook.co': 'outlook.com', 'iclod.com': 'icloud.com', 'icoud.com': 'icloud.com', 'icloud.co': 'icloud.com', 'rediffmial.com': 'rediffmail.com', 'redifmail.com': 'rediffmail.com' };
+function emailTypo(v) { const m = /^([^@\s]+)@([^@\s]+)$/.exec(String(v || '').trim().toLowerCase()); return m && DOMAIN_FIX[m[2]] ? m[1] + '@' + DOMAIN_FIX[m[2]] : null; }
+const looksEmail = (v) => /^[^\s@]{1,64}@[^\s@]{1,190}\.[a-z]{2,}$/i.test(String(v || '').trim());
+// who brought this player: whoever shared the link (?by=) and the table's host, remembered for 14 days
+const REF_BY = (() => { try { return new URLSearchParams(location.search).get('by'); } catch (e) { return null; } })();
+function refInfo() { let x = null; try { x = JSON.parse(load('lc-ref') || 'null'); } catch (e) {} return x && Date.now() - (x.at || 0) < 14 * 864e5 ? { by: x.by || null, host: x.host || null } : null; }
+function noteRef(host) { if (me) return; const old = refInfo() || {}; store('lc-ref', JSON.stringify({ by: REF_BY || old.by || null, host: host || old.host || null, at: Date.now() })); }
+if (REF_BY) noteRef(null);
 const CHEV = '<svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M9 6l6 6-6 6"/></svg>';
 function knownNames() {
   let k = []; try { k = JSON.parse(load('lc-known') || '[]'); } catch (e) {}
@@ -237,20 +267,39 @@ function daysAgo(t) {
   const d = Math.floor((Date.now() - t) / 86400000);
   return d <= 0 ? 'today' : d === 1 ? 'yesterday' : d < 14 ? `${d} days ago` : new Date(t).toLocaleDateString([], { day: 'numeric', month: 'short' });
 }
-function resetAuth() { authStep = 'name'; authName = ''; authInfo = null; guardOk = false; }
+function resetAuth() { authStep = 'name'; authName = ''; authInfo = null; guardOk = false; authEmail = ''; typoSeen = ''; }
 function renderAuth() {
   const go = $('#siGo'), body = $('#siBody'); go.hidden = false; go.disabled = false; $('#siErr').textContent = '';
   $('#haPractice').hidden = authStep !== 'name'; $('#haNote').hidden = authStep !== 'name' || !emailOn;
   const nm = esc(authName), key = authName.toLowerCase();
-  if (authStep === 'name') {
+  const alt = $('#siAfter'); if (alt) alt.innerHTML = '';
+  if (authStep === 'name' && emailOn) {
+    const known = knownNames(), inv = view === 'invite';
+    body.innerHTML = `${known.length ? `<section class="known" aria-labelledby="knT"><h3 class="known-h" id="knT">Played on this phone</h3>${known.map((k) => `<button type="button" class="known-btn" data-known="${esc(k.name)}">${avatarFor(k.name.toLowerCase(), k.name)}<span class="t"><b>Continue as ${esc(k.name)}</b>${k.at ? `<span>Last here ${daysAgo(k.at)}</span>` : ''}</span>${CHEV}</button>`).join('')}</section><div class="or-line" aria-hidden="true"><span>or someone new</span></div>` : ''}
+      <label class="fld" for="siName">Pick a username
+        <input id="siName" class="inp" maxlength="18" placeholder="sam_k" autocomplete="username" autocapitalize="none" spellcheck="false" enterkeyhint="next" aria-describedby="siHint" value="${nm}">
+      </label>
+      <p class="hint" id="siHint" role="status">3+ letters or numbers, no spaces.</p>
+      <div id="siFix"></div>
+      <label class="fld" for="siEmail">Your email
+        <input id="siEmail" class="inp" type="email" inputmode="email" maxlength="254" placeholder="you@example.com" autocomplete="email" autocapitalize="none" spellcheck="false" enterkeyhint="go" aria-describedby="siEHint" value="${esc(authEmail)}">
+      </label>
+      <p class="hint" id="siEHint" role="status">We email you a code to sign in on any phone. No password, no spam.</p>
+      <div id="siEFix"></div>`;
+    go.textContent = authJoinLabel && !me && inv ? authJoinLabel : 'Continue';
+    if (alt) alt.innerHTML = `${inv ? '<p class="note" style="margin:0 0 4px;text-align:center">Your friends are waiting, so you go straight in. Confirm your email after your first round.</p>' : ''}<p class="si-alt">Played before? <button type="button" class="linkbtn" id="siSignIn">Sign in</button></p>`;
+    if (authName) liveCheck();
+    if (authEmail) checkEmailField();
+  } else if (authStep === 'name' || authStep === 'signin') {
     const known = knownNames();
     body.innerHTML = `${known.length ? `<section class="known" aria-labelledby="knT"><h3 class="known-h" id="knT">Played on this phone</h3>${known.map((k) => `<button type="button" class="known-btn" data-known="${esc(k.name)}">${avatarFor(k.name.toLowerCase(), k.name)}<span class="t"><b>Continue as ${esc(k.name)}</b>${k.at ? `<span>Last here ${daysAgo(k.at)}</span>` : ''}</span>${CHEV}</button>`).join('')}</section><div class="or-line" aria-hidden="true"><span>or someone else</span></div>` : ''}
-      <label class="fld" for="siName">${!me && view === 'invite' ? 'Pick a username to join' : !me && view === 'home' ? 'Pick a username' : emailOn ? 'Your username, or email' : 'Your username'}
+      <label class="fld" for="siName">${authStep === 'signin' ? 'Your username or email' : !me && view === 'invite' ? 'Pick a username to join' : !me && view === 'home' ? 'Pick a username' : emailOn ? 'Your username, or email' : 'Your username'}
         <input id="siName" class="inp" maxlength="${emailOn ? 254 : 18}" placeholder="${emailOn ? 'sam_k or you@email.com' : 'sam_k'}" autocomplete="username" autocapitalize="none" spellcheck="false" enterkeyhint="next" aria-describedby="siHint" value="${nm}">
       </label>
-      <p class="hint" id="siHint" role="status">New here? Pick a username: 3+ letters or numbers, no spaces.</p>
+      <p class="hint" id="siHint" role="status">${authStep === 'signin' ? 'We’ll email a code to the address on your account.' : 'New here? Pick a username: 3+ letters or numbers, no spaces.'}</p>
       <div id="siFix"></div>`;
-    go.textContent = authJoinLabel && !me && view === 'invite' ? authJoinLabel : 'Continue';
+    go.textContent = authStep === 'signin' ? 'Continue' : authJoinLabel && !me && view === 'invite' ? authJoinLabel : 'Continue';
+    if (authStep === 'signin' && alt) alt.innerHTML = '<p class="si-alt">New here? <button type="button" class="linkbtn" id="siSignUp">Pick a username</button></p>';
     if (authName) liveCheck();
   } else if (authStep === 'emailAsk') {
     const i = authInfo || {};
@@ -261,16 +310,19 @@ function renderAuth() {
     go.textContent = 'Email me a code';
   } else if (authStep === 'code') {
     const i = authInfo || {};
-    body.innerHTML = `<div><h3 style="font-size:24px;margin:0 0 6px">Check your email</h3><p style="margin:0;font-size:16px;line-height:1.45;color:var(--soft)">We sent a 6-digit code to <b style="color:var(--ink)">${esc(i.to || 'your email')}</b>. It works for 10 minutes.</p></div>
+    body.innerHTML = `<div><h3 style="font-size:24px;margin:0 0 6px">Check your email</h3><p style="margin:0;font-size:16px;line-height:1.45;color:var(--soft)">We sent a 6-digit code to <b style="color:var(--ink)">${esc(i.signup ? i.email : i.to || 'your email')}</b>. It works for 10 minutes.</p></div>
       <label class="fld" for="siCode">6-digit code
         <input id="siCode" class="inp pin-inp" maxlength="6" inputmode="numeric" pattern="[0-9]*" autocomplete="one-time-code" placeholder="••••••">
       </label>
-      <div class="auth-links"><button type="button" class="linkbtn" id="siResend">Send a new code</button><button type="button" class="linkbtn muted" id="siOther">Use a different name or email</button></div>`;
-    go.textContent = 'Sign in';
+      <p class="note" style="margin:0">It fills in by itself from the email on most phones. It can take a minute, so check spam too.</p>
+      <div class="auth-links"><button type="button" class="linkbtn" id="siResend">Send a new code</button><button type="button" class="linkbtn muted" id="${i.signup ? 'siChangeEmail' : 'siOther'}">${i.signup ? 'Wrong email? Change it' : 'Use a different name or email'}</button></div>`;
+    go.textContent = i.signup ? 'Confirm' : 'Sign in';
+    if (i.signup && alt) alt.innerHTML = `<p class="si-alt">@${nm} is held for you while you check.</p>`;
   } else if (authStep === 'locked') {
-    body.innerHTML = `<div class="who-big">${avatarFor(key, authName, { size: 'lg' })}<div><h3>@${nm} is taken</h3></div></div>
-      <p style="margin:0;font-size:16px;line-height:1.45;color:var(--soft)">If it’s yours, open Last Card on the phone you first played on and add your email there. Then you can sign in anywhere.</p>
-      <div class="auth-links"><button type="button" class="linkbtn" id="siOther">Pick a different username</button></div>`;
+    body.innerHTML = `<div class="helpbox" role="alert"><b>@${nm} has no email yet</b><span>Open Last Card on the phone you usually play on and add your email there. Then sign in here with it.</span></div>
+      <div id="siHelp"><button type="button" class="btn block" id="siNoPhone" style="min-height:52px">I can’t get to that phone</button>
+      <p class="note" style="margin:8px 0 0">We’ll pass it to the admin, who can move @${nm} to this phone.</p></div>
+      <div class="auth-links"><button type="button" class="linkbtn muted" id="siOther">Start fresh with a new username</button></div>`;
     go.hidden = true;
   } else if (authStep === 'back' || authStep === 'reset') {
     const i = authInfo || {}, reset = authStep === 'reset';
@@ -310,14 +362,21 @@ async function liveCheck() {
   const inp = $('#siName'); if (!inp) return;
   const name = inp.value.trim().replace(/^@/, '');
   $('#siFix').innerHTML = '';
+  const signup = authStep === 'name' && emailOn;
+  if (signup && name.includes('@')) { setHint('bad', 'That looks like an email. Put it in the email box below, or tap Sign in.'); return; }
   if (emailOn && name.includes('@')) { setHint('', 'We’ll email you a code to sign in.'); return; }
-  if (name.length < 2) { setHint('', name ? '' : 'New here? Pick a username: 3+ letters or numbers, no spaces.'); return; }
-  const seq = ++checkSeq;
+  if (name.length < 2) { setHint('', name ? '' : signup ? '3+ letters or numbers, no spaces.' : authStep === 'signin' ? 'We’ll email a code to the address on your account.' : 'New here? Pick a username: 3+ letters or numbers, no spaces.'); return; }
+  const seq = ++checkSeq, step = authStep;
   const r = await send('checkName', { name }, true);
-  if (seq !== checkSeq || !r.ok || authStep !== 'name') return;
+  if (seq !== checkSeq || !r.ok || authStep !== step) return;
   if (!r.valid) { setHint('bad', r.error); if (r.fix) { $('#siFix').innerHTML = `<button type="button" class="fixchip" data-fix="${esc(r.fix)}">Use @${esc(r.fix)}</button>`; } }
-  else if (r.available) setHint('ok', `@${r.name} is free. Continue to start playing.`);
-  else {
+  else if (step === 'signin') setHint(r.available ? 'bad' : 'ok', r.available ? `No player called @${r.name} yet.` : `Welcome back, ${r.name}.`);
+  else if (r.available) setHint('ok', signup ? `@${r.name} is free` : `@${r.name} is free. Continue to start playing.`);
+  else if (signup) {
+    setHint('bad', `@${r.name} is taken. Try one of these:`);
+    const free = (r.suggestions || []).slice(0, 3);
+    $('#siFix').innerHTML = `${free.length ? `<div class="namechips">${free.map((n) => `<button type="button" class="fixchip" data-fix="${esc(n)}">${esc(n)}</button>`).join('')}</div>` : ''}<p class="si-alt" style="text-align:left">Is it yours? <button type="button" class="linkbtn" id="siItsMe" data-name="${esc(r.name)}">Sign in as @${esc(r.name)}</button></p>`;
+  } else {
     setHint('ok', `@${r.name} has played before. If it’s yours, continue to sign in. Or pick a free one:`);
     // a few free names close to the one they typed
     const base = r.name.replace(/[^a-z0-9_]/gi, '').slice(0, 14), cands = [base + (2 + Math.floor(Math.random() * 8)), base + '_' + 'kmrsx'[Math.floor(Math.random() * 5)], base + 'x'];
@@ -326,6 +385,48 @@ async function liveCheck() {
     const free = res.filter((x) => x.ok && x.valid && x.available).map((x) => x.name);
     $('#siFix').innerHTML = free.length ? `<div class="namechips">${free.map((n) => `<button type="button" class="fixchip" data-fix="${esc(n)}">${esc(n)}</button>`).join('')}</div>` : '';
   }
+}
+// the email box: a typo check while typing
+function setEHint(kind, text) { const h = $('#siEHint'), inp = $('#siEmail'); if (!h) return; h.className = 'hint ' + (kind || ''); h.textContent = text; inp.classList.toggle('bad', kind === 'bad'); inp.setAttribute('aria-invalid', kind === 'bad' ? 'true' : 'false'); }
+function checkEmailField() {
+  const inp = $('#siEmail'); if (!inp) return;
+  const v = inp.value.trim(), fix = emailTypo(v), box = $('#siEFix');
+  inp.classList.toggle('warn', !!fix); inp.classList.remove('bad');
+  box.innerHTML = fix ? `<div class="typo" role="status"><span>Did you mean <b>@${esc(fix.split('@')[1])}</b>?</span><button type="button" id="siTypoFix" data-fix-email="${esc(fix)}">Use ${esc(fix.split('@')[1])}</button></div>` : '';
+  setEHint('', 'We email you a code to sign in on any phone. No password, no spam.');
+}
+async function goSignup() {
+  const name = $('#siName').value.trim().replace(/^@/, ''), email = $('#siEmail').value.trim(), err = $('#siErr');
+  authName = name; authEmail = email;
+  if (name.length < 3) { setHint('bad', 'Pick a username first: 3+ letters or numbers.'); $('#siName').focus(); return; }
+  if (!looksEmail(email)) { setEHint('bad', email ? 'That doesn’t look like an email address.' : 'Add your email so you can sign in on any phone.'); $('#siEmail').focus(); return; }
+  const fix = emailTypo(email);
+  if (fix && typoSeen !== email) { typoSeen = email; checkEmailField(); return; } // one more tap sends it as typed
+  const later = view === 'invite' && !!afterSignIn;
+  const r = await withBusy($('#siGo'), later ? 'Joining…' : 'Sending code…', () => send('signupStart', { name, email, later, ref: refInfo() }, true));
+  if (r.busy) return;
+  if (!r.ok) {
+    track('signup_refused', { reason: r.emailTaken ? 'email_taken' : r.taken ? 'name_taken' : r.field || 'other' });
+    if (r.emailTaken) {
+      setEHint('bad', r.error);
+      $('#siEFix').innerHTML = `<div class="etaken">${r.owner ? `<button type="button" class="btn gold block" id="siItsMe" data-name="${esc(r.owner)}" style="min-height:52px">Sign in as @${esc(r.owner)}</button>` : ''}<button type="button" class="btn block" id="siOtherEmail" style="min-height:48px">Use a different email</button></div>`;
+      return;
+    }
+    if (r.field === 'name') {
+      setHint('bad', r.error);
+      const free = (r.suggestions || []).slice(0, 3);
+      $('#siFix').innerHTML = r.fix ? `<button type="button" class="fixchip" data-fix="${esc(r.fix)}">Use @${esc(r.fix)}</button>` : free.length ? `<div class="namechips">${free.map((n) => `<button type="button" class="fixchip" data-fix="${esc(n)}">${esc(n)}</button>`).join('')}</div>` : '';
+      return;
+    }
+    if (r.field === 'email') { setEHint('bad', r.error); return; }
+    err.textContent = r.error || 'Couldn’t do that. Try again.'; return;
+  }
+  if (r.session) { // joining a friend's table: in now, the code waits until after the round
+    if (r.confirm && r.confirm.id) store('lc-confirm', JSON.stringify({ id: r.confirm.id, at: Date.now() }));
+    finishSignIn(r); return;
+  }
+  authName = r.name; authInfo = { id: r.id, to: r.to, email, signup: true }; authStep = 'code'; renderAuth();
+  setTimeout(() => { const c = $('#siCode'); if (c) c.focus(); }, 30);
 }
 async function goName(name, picked = false) {
   name = (name || '').trim().replace(/^@/, '');
@@ -336,6 +437,7 @@ async function goName(name, picked = false) {
   if (!r.valid) { authName = name; setHint('bad', r.error); track('signin_name_checked', { result: 'invalid', picked_known: picked }); return; }
   track('signin_name_checked', { result: r.available ? 'new' : r.reset ? 'reset' : 'returning', picked_known: picked });
   authName = r.name; authInfo = r;
+  if (r.available && authStep === 'signin') { setHint('bad', `No player called @${r.name} yet.`); return; }
   if (r.available) {
     // a new username: no PIN, straight in (after checking once if this phone already has a player)
     if (!guardOk && knownNames().some((k) => k.name.toLowerCase() !== r.name.toLowerCase())) { authStep = 'guard'; renderAuth(); const y = $('#gdYes'); if (y) y.focus(); return; }
@@ -357,30 +459,49 @@ async function sendSignInCode(who) {
   setTimeout(() => { const c = $('#siCode'); if (c) c.focus(); }, 30);
 }
 function finishSignIn(r) {
-  me = { name: r.name, key: r.key, slug: r.slug, protect: r.protect, admin: !!r.admin }; session = r.session; store('lc-session', session); store('lc-nick', r.name); last = r.last || last; saveMe();
+  me = { name: r.name, key: r.key, slug: r.slug, protect: r.protect, pending: r.pending || null, admin: !!r.admin }; myRefs = null; store('lc-ref', ''); session = r.session; store('lc-session', session); store('lc-nick', r.name); last = r.last || last; saveMe();
   rememberName(r.name); resetAuth(); loadFb(); phWho();
   $('#signin').hidden = true;
-  toast(r.created ? `Welcome, ${r.name}! After a round, add your email to keep your wins.` : r.newPin ? `New PIN saved. Welcome back, ${r.name}!` : `Signed in as ${r.name}`);
+  toast(r.created ? (r.pending ? `Welcome, ${r.name}! Your code is in your email for after the round.` : emailOn ? `Welcome, ${r.name}! @${r.name} is yours.` : `Welcome, ${r.name}! After a round, add your email to keep your wins.`) : r.newPin ? `New PIN saved. Welcome back, ${r.name}!` : `Signed in as ${r.name}`);
   const then = afterSignIn; afterSignIn = null;
   if (then) then(); else rerender();
   if (!r.created) maybeAskOnOpen();
 }
 $('#siBody').addEventListener('input', (e) => {
   if (e.target.id === 'siName') { authName = e.target.value; clearTimeout(checkTimer); checkTimer = setTimeout(liveCheck, 350); }
+  if (e.target.id === 'siEmail') { authEmail = e.target.value; clearTimeout(emailTimer); emailTimer = setTimeout(checkEmailField, 400); if ($('#siEFix .etaken')) $('#siEFix').innerHTML = ''; }
   if (e.target.id === 'siPin') { e.target.value = e.target.value.replace(/\D/g, '').slice(0, 4); if (e.target.value.length === 4 && authStep === 'back') $('#siForm').requestSubmit(); }
   if (e.target.id === 'siCode') { e.target.value = e.target.value.replace(/\D/g, '').slice(0, 6); if (e.target.value.length === 6) $('#siForm').requestSubmit(); }
 });
 $('#siBody').addEventListener('click', async (e) => {
   const k = e.target.closest('[data-known]'); if (k) { if (k.id === 'gdYes') track('signin_guard_answered', { answer: 'same_person' }); goName(k.dataset.known, true); return; }
   if (e.target.closest('#siOther')) { authStep = 'name'; authName = ''; authInfo = null; renderAuth(); setTimeout(() => $('#siName').focus(), 30); return; }
+  const tf = e.target.closest('[data-fix-email]'); if (tf) { const i = $('#siEmail'); i.value = tf.dataset.fixEmail; authEmail = i.value; checkEmailField(); i.focus(); return; }
+  const im = e.target.closest('#siItsMe'); if (im) { track('signin_from_signup', {}); authStep = 'signin'; authName = im.dataset.name; renderAuth(); goName(im.dataset.name, true); return; }
+  if (e.target.closest('#siOtherEmail')) { const i = $('#siEmail'); i.value = ''; authEmail = ''; checkEmailField(); i.focus(); return; }
+  if (e.target.closest('#siChangeEmail')) { authStep = 'name'; authInfo = null; renderAuth(); setTimeout(() => { const i = $('#siEmail'); if (i) { i.focus(); i.select(); } }, 30); return; }
+  if (e.target.closest('#siNoPhone')) {
+    const b = $('#siNoPhone'); b.disabled = true;
+    const r = await send('forgotPin', { name: authName, why: 'phone' }, true);
+    $('#siHelp').innerHTML = `<p class="hint ${r.ok ? 'ok' : 'bad'}" role="status">${r.ok ? `Sent. Once the admin allows it, sign in with @${esc(authName)} here and pick a PIN. Then add your email.` : esc(r.error || 'Couldn’t send that. Try again.')}</p>`;
+    return;
+  }
   if (e.target.closest('#gdNo')) { track('signin_guard_answered', { answer: 'someone_else' }); guardOk = true; await claimUsername(authName); return; }
   const fx = e.target.closest('[data-fix]'); if (fx) { const n = $('#siName'); n.value = fx.dataset.fix; authName = fx.dataset.fix; liveCheck(); n.focus(); return; }
-  if (e.target.closest('#siResend')) { const b = $('#siResend'); b.disabled = true; await sendSignInCode((authInfo && authInfo.who) || authName); toast('New code sent'); return; }
+  if (e.target.closest('#siResend')) {
+    const b = $('#siResend'); b.disabled = true;
+    if (authInfo && authInfo.signup) { const r = await send('signupStart', { name: authName, email: authInfo.email, ref: refInfo() }, true); if (r.ok) { authInfo.id = r.id; toast('New code sent'); } else $('#siErr').textContent = r.error || 'Couldn’t send a new code.'; setTimeout(() => { b.disabled = false; }, 20000); return; }
+    await sendSignInCode((authInfo && authInfo.who) || authName); toast('New code sent'); return;
+  }
   if (e.target.closest('#siForgot')) {
     const b = $('#siForgot'); b.disabled = true;
     const r = await send('forgotPin', { name: authName }, true);
     b.outerHTML = `<p class="hint ${r.ok ? 'ok' : 'bad'}" role="status">${r.ok ? 'Sent. Once the admin resets it, sign in with your name here and you’ll pick a new PIN.' : esc(r.error || 'Couldn’t send that. Try again.')}</p>`;
   }
+});
+$('#siAfter').addEventListener('click', (e) => {
+  if (e.target.closest('#siSignIn')) { track('signin_link_tapped', {}); authStep = 'signin'; authName = ''; renderAuth(); setTimeout(() => $('#siName').focus(), 30); }
+  if (e.target.closest('#siSignUp')) { authStep = 'name'; authName = ''; renderAuth(); setTimeout(() => $('#siName').focus(), 30); }
 });
 function openSignIn(then) {
   afterSignIn = then || null; authJoinLabel = '';
@@ -401,7 +522,8 @@ $('#siForm').addEventListener('submit', async (e) => {
   e.preventDefault();
   if (me) { await switchUser(); openSignIn(afterSignIn); return; }
   const err = $('#siErr'); err.textContent = '';
-  if (authStep === 'name') { await goName($('#siName').value); return; }
+  if (authStep === 'name' && emailOn) { await goSignup(); return; }
+  if (authStep === 'name' || authStep === 'signin') { await goName($('#siName').value); return; }
   if (authStep === 'guard' || authStep === 'locked') return;
   if (authStep === 'emailAsk') { await sendSignInCode(authName); return; }
   if (authStep === 'code') {
@@ -653,6 +775,8 @@ function showHome(tab) {
   authBox.hidden = !!me; $('#newGameBox').hidden = !me;
   if (!me) { afterSignIn = null; authJoinLabel = ''; $('#homeAuthSlot').appendChild($('#siForm')); renderAuth(); }
   else if (!$('#signin').contains($('#siForm'))) $('#siTitle').after($('#siForm'));
+  paintKeepHome();
+  if (rewardQueue.length) setTimeout(maybeShowReward, 600);
   const box = $('#rejoinBox');
   if (last && me && !last.mine) {
     const others = (last.players || []).filter((n) => n !== me.name);
@@ -818,9 +942,11 @@ function paintYou() {
     const how = me.protect === 'email' ? 'Signs in with a code to your email' : me.protect === 'pin' ? 'Signs in with a PIN' : 'Not protected yet';
     const pushOk = pushSupported(), pushOn = pushOk && Notification.permission === 'granted' && load('lc-push') === 'on';
     const tog = (id, on, label) => `<button type="button" class="ytog" id="${id}" role="switch" aria-checked="${on}" aria-label="${label}"><i></i></button>`;
-    box.innerHTML = `<div class="you-head">${avatarFor(me.name.toLowerCase(), me.name, { size: 'lg' })}<div><h1>${esc(me.name)}</h1><span>${how}</span></div></div>
+    box.innerHTML = `<div class="you-head">${avatarFor(me.name.toLowerCase(), me.name, { size: 'lg' })}<div><h1>${esc(me.name)} <span id="yBadge"></span></h1><span id="yHow">${how}</span></div></div>
       <div class="ystats" id="yStats" aria-busy="true">${['Wins', 'Games', 'Win rate', 'Rank'].map((l) => `<div class="ystat"><b><span class="sk" style="width:34px;height:20px"></span></b><span>${l}</span></div>`).join('')}</div>
       ${needsKeep() ? `<div class="keep-card"><span class="t"><b>Keep @${esc(me.name)} yours</b><span>${emailOn ? 'Add your email to sign in on any phone.' : 'Pick a PIN to sign in on another phone.'}</span></span><button type="button" class="btn sm light" id="youEmail">${emailOn ? 'Add email' : 'Pick a PIN'}</button></div>` : ''}
+      <section class="frcard" id="yFriends" aria-labelledby="yfT" aria-busy="true"><div class="fr-head"><h2 id="yfT">Friends you brought</h2><span class="fr-n"><span class="sk" style="width:24px;height:26px"></span></span></div>${SK.rows(2, 44)}</section>
+      <button type="button" class="yback" id="yBack"><span class="t"><b>Card back</b><span id="yBackName">Classic · shows on the deck at your tables</span></span><span id="yBackMini">${miniBack('classic', 28)}</span><span class="muted" aria-hidden="true">›</span></button>
       <div class="you-list yset">
         <div class="yrow"><b>Sounds</b>${tog('youSnd', Snd.on, 'Sounds')}</div>
         ${pushOk ? `<div class="yrow"><span class="yt"><b>Turn alerts</b><span>When it’s your turn and the app is closed</span></span>${tog('youPush', pushOn, 'Turn alerts')}</div>` : ''}
@@ -837,6 +963,8 @@ function paintYou() {
       el.querySelectorAll('.ystat b').forEach((b, i) => { b.textContent = v[i]; });
     });
   }
+  if (me) paintFriends();
+  const yb = $('#yBack'); if (yb) yb.onclick = () => openBacks();
   const sn = $('#youSnd'); if (sn) sn.onclick = () => { Snd.on = !Snd.on; store('lc-sound', Snd.on ? 'on' : 'off'); sn.setAttribute('aria-checked', String(Snd.on)); $('#soundBtn').setAttribute('aria-pressed', String(Snd.on)); if (Snd.on) Snd.play('turn'); };
   const pu = $('#youPush'); if (pu) pu.onclick = async () => {
     if (pu.getAttribute('aria-checked') === 'true') { store('lc-push', 'off'); try { const reg = await navigator.serviceWorker.ready; const sub = await reg.pushManager.getSubscription(); if (sub) await sub.unsubscribe(); } catch (e) {} }
@@ -962,6 +1090,105 @@ socket.on('knock', (m) => {
   if (view === 'game' && G && G.home && me && G.home.slug === (me.slug || slugFor(me.name))) { toast('', 'admalert', `${who} wants to join. They’re waiting on your link.`); return; }
   toast('', 'admalert', `${who} is at your link and wants to play.<button class="tbtn" data-open-mine="1">Open my table</button>`);
 });
+// ---------- friend rewards ----------
+async function loadRefs(force) {
+  if (!me) return null;
+  if (myRefs && !force && Date.now() - myRefs.at < 60000) return myRefs;
+  const r = await send('myFriends', {}, true);
+  if (r.ok) myRefs = Object.assign(r, { at: Date.now() });
+  return r.ok ? myRefs : null;
+}
+const nextLine = (f) => !f.next ? 'You’ve reached the top level.' : `${f.n === 0 ? 'Bring your first friend' : `<b>${f.next.n - f.n} more friend${f.next.n - f.n === 1 ? '' : 's'}</b>`} ${f.n === 0 ? 'to become a' : 'makes you'} ${f.next.name} and unlocks the ${BACK_NAMES[f.next.back]} card back.`;
+async function paintFriends() {
+  const f = await loadRefs(); const box = $('#yFriends'); if (!box || !f) return;
+  box.removeAttribute('aria-busy');
+  const prev = LEVELS.filter((x) => f.n >= x.n).pop(), base = prev ? prev.n : 0, pct = f.next ? Math.round((100 * (f.n - base)) / (f.next.n - base)) : 100;
+  const shown = f.list.slice(0, 8);
+  box.innerHTML = `<div class="fr-head"><h2 id="yfT">Friends you brought</h2><span class="fr-n">${f.n}</span></div>
+    <div class="fr-levels">${LEVELS.map((l) => `<div class="fr-lv ${f.n >= l.n && f.email ? '' : 'off'}">${badgeHTML(l.id, 'lg', !(f.n >= l.n && f.email))}<b>${l.name}</b><span>${l.n} friend${l.n === 1 ? '' : 's'}${f.n >= l.n ? ' · done' : ''}</span></div>`).join('')}</div>
+    ${f.email ? `<div class="fr-prog"><div class="bar" role="progressbar" aria-valuemin="0" aria-valuemax="100" aria-valuenow="${pct}" aria-label="Progress to the next level"><i style="width:${pct}%"></i></div><p>${nextLine(f)}</p></div>`
+      : `<div class="fr-noemail"><p>Friend rewards need an email on your account, so they can’t be lost.${f.n ? ` You’ve already brought ${f.n}.` : ''}</p><button class="btn gold sm" id="frEmail">Add email</button></div>`}
+    ${shown.length ? `<ul class="fr-list">${shown.map((x) => `<li>${avatarFor(x.name.toLowerCase(), x.name, { size: 'sm' })}<span class="t"><b>${esc(x.name)}</b><span>Joined ${daysAgo(x.joined)}${x.games ? ` · ${x.games} game${x.games === 1 ? '' : 's'}` : ' · no game finished yet'}</span></span>${x.counted ? '<span class="fr-ok">Counts ✓</span>' : '<span class="fr-wait">After 1 game</span>'}</li>`).join('')}</ul>${f.list.length > shown.length ? `<p class="note" style="margin:0">and ${f.list.length - shown.length} more</p>` : ''}`
+      : '<p class="note" style="margin:0">Share your table link. When a friend makes an account through it and finishes a game, they count for you.</p>'}
+    <button class="btn wa-btn block" id="frInvite">${WA_IC}Invite a friend</button>`;
+  const lv = f.level && f.email ? f.level : null;
+  $('#yBadge').innerHTML = lv ? badgeHTML(lv.id) : '';
+  if (lv) $('#yHow').textContent = `${lv.name} · brought ${f.n} friend${f.n === 1 ? '' : 's'}`;
+  $('#yBackName').textContent = `${BACK_NAMES[f.back]} · shows on the deck at your tables`;
+  $('#yBackMini').innerHTML = miniBack(f.back, 28);
+  const fe = $('#frEmail'); if (fe) fe.onclick = () => openKeep('rewards');
+  $('#frInvite').onclick = () => { track('rewards_invite_tapped', {}); needSignIn(async () => { if (await createTable('rewards')) openInviteSheet(); }); };
+}
+async function openBacks() {
+  closeSheets();
+  const card = $('#backSheetCard');
+  card.innerHTML = `<span class="grab" aria-hidden="true"></span><h2 id="bkT">Your card back</h2>${SK.rows(2, 120)}`;
+  $('#backSheet').hidden = false;
+  const f = await loadRefs(true); if (!f) { card.innerHTML += '<p class="err">Couldn’t load your card backs. Try again.</p>'; return; }
+  let pick = f.back;
+  const need = (back) => { const l = LEVELS.find((x) => x.back === back); return l ? l : null; };
+  const paint = () => {
+    card.innerHTML = `<span class="grab" aria-hidden="true"></span>
+      <button class="iconbtn sheet-close" data-close="backSheet" aria-label="Close"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" aria-hidden="true"><path d="M6 6l12 12M18 6L6 18"/></svg></button>
+      <div><h2 id="bkT">Your card back</h2><p class="note" style="margin:4px 0 0">Everyone at a table you host sees it on the deck.</p></div>
+      <div class="bk-grid" role="radiogroup" aria-labelledby="bkT">${Object.keys(BACK_NAMES).map((k) => {
+        const l = need(k), open = f.backs.includes(k), left = l ? l.n - f.n : 0;
+        const sub = k === 'classic' ? 'Everyone has it' : open ? `${l.name}${k === f.back ? ' · in use' : ''}` : !f.email && f.n >= (l ? l.n : 0) ? `${l.name} · add email` : `${l.name} · ${left} more friend${left === 1 ? '' : 's'}`;
+        return `<button type="button" class="bk-opt ${k === pick ? 'sel' : ''} ${open ? '' : 'lk'}" role="radio" aria-checked="${k === pick}" data-back="${k}" ${open ? '' : 'aria-disabled="true"'}>${open ? '' : '<span class="lock" aria-hidden="true"><svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><rect x="5" y="11" width="14" height="10" rx="2"/><path d="M8 11V7a4 4 0 0 1 8 0v4"/></svg></span>'}${miniBack(k, 54)}<b>${BACK_NAMES[k]}</b><span>${sub}</span></button>`;
+      }).join('')}</div>
+      ${f.email ? '' : '<p class="note" style="margin:0">Card backs need an email on your account. <button class="linkbtn" id="bkEmail">Add email</button></p>'}
+      <p class="err" id="bkErr" role="alert"></p>
+      <button class="btn gold block" id="bkUse" style="min-height:54px" ${pick === f.back ? 'disabled' : ''}>${pick === f.back ? `Using ${BACK_NAMES[pick]}` : `Use ${BACK_NAMES[pick]}`}</button>`;
+    card.querySelectorAll('[data-back]').forEach((b) => { b.onclick = () => { if (!f.backs.includes(b.dataset.back)) { $('#bkErr').textContent = f.email ? 'Bring more friends to unlock that one.' : 'Add your email to use card backs.'; return; } pick = b.dataset.back; paint(); }; });
+    const be = $('#bkEmail'); if (be) be.onclick = () => openKeep('rewards');
+    $('#bkUse').onclick = async () => {
+      const r = await withBusy($('#bkUse'), 'Saving…', () => send('setBack', { back: pick }, true));
+      if (r.busy) return;
+      if (!r.ok) { $('#bkErr').textContent = r.error || 'Couldn’t save that.'; return; }
+      f.back = r.back; if (myRefs) myRefs.back = r.back; $('#backSheet').hidden = true; toast(`${BACK_NAMES[r.back]} is your card back`);
+      if (view === 'home' && homeTab === 'you') paintFriends();
+    };
+  };
+  paint();
+}
+// someone you brought finished their first game. A new level gets its own moment, but never mid-turn.
+let rewardQueue = [];
+socket.on('friendCounted', (x) => {
+  myRefs = null;
+  if (!x.level) { toast(`${x.friend} finished their first game. You’ve brought ${x.n} friend${x.n === 1 ? '' : 's'}.`); if (view === 'home' && homeTab === 'you') paintFriends(); return; }
+  rewardQueue.push(x); maybeShowReward();
+});
+function maybeShowReward() {
+  if (!rewardQueue.length || (G && G.status === 'playing' && view === 'game') || !$('#backSheet').hidden) return;
+  const x = rewardQueue.shift(), l = LEVELS.find((v) => v.id === x.level.id) || LEVELS[0];
+  const prevBack = (myRefs && myRefs.back) || 'classic', nxt = LEVELS.find((v) => v.n > x.n);
+  const hasEmail = me && me.protect === 'email';
+  const card = $('#backSheetCard');
+  const conf = [[8, 4, '#ffc94a', 20], [22, 2, '#ff8a3d', -30], [38, 5, '#6ee7f2', 45], [62, 3, '#e0457b', 10], [76, 6, '#ffc94a', -15], [90, 4, '#8fe0b5', 35], [6, 16, '#e0457b', -40], [92, 15, '#ff8a3d', 25]];
+  card.innerHTML = `<span class="grab" aria-hidden="true"></span>
+    <div class="rw-conf" aria-hidden="true">${conf.map(([x0, y0, c, r]) => `<i style="left:${x0}%;top:${y0}%;background:${c};transform:rotate(${r}deg)"></i>`).join('')}</div>
+    <div class="rw">
+      <p class="rw-who">${avatarFor(x.friend.toLowerCase(), x.friend, { size: 'sm' })}${esc(x.friend)} finished their first game</p>
+      ${badgeHTML(l.id, 'xl')}
+      <h2 id="bkT">You’re a ${esc(l.name)}</h2>
+      <p class="note" style="margin:0;font-size:15px">You’ve brought ${x.n} friend${x.n === 1 ? '' : 's'} to Last Card.</p>
+      <div class="rw-backs">${miniBack(prevBack, 50)}<span aria-hidden="true">→</span>${miniBack(l.back, 70)}</div>
+      <p class="note" style="margin:0">New card back: <b style="color:var(--ink)">${BACK_NAMES[l.back]}</b></p>
+      ${hasEmail ? `<button class="btn gold block" id="rwUse" style="min-height:54px">Use ${BACK_NAMES[l.back]}</button><button class="linkbtn" data-close="backSheet" style="min-height:44px;color:var(--soft)">Keep ${BACK_NAMES[prevBack]} for now</button>`
+        : `<button class="btn gold block" id="rwEmail" style="min-height:54px">${me && me.pending ? 'Confirm your email to collect it' : 'Add email to collect it'}</button><p class="note" style="margin:0">Rewards need an email on your account, so they can’t be lost.</p>`}
+      ${nxt ? `<p class="note" style="margin:0">${nxt.n - x.n} more friend${nxt.n - x.n === 1 ? '' : 's'} to ${esc(nxt.name)}</p>` : ''}
+    </div>`;
+  $('#backSheet').hidden = false;
+  if (!reducedMotion()) card.querySelectorAll('.rw-conf i').forEach((i, k) => i.animate([{ transform: i.style.transform + ' translateY(-30px)', opacity: 0 }, { transform: i.style.transform, opacity: 1 }], { duration: 600 + k * 60, easing: 'ease-out' }));
+  const u = $('#rwUse'); if (u) u.onclick = async () => { const r = await withBusy(u, 'Saving…', () => send('setBack', { back: l.back }, true)); if (r.ok) { $('#backSheet').hidden = true; myRefs = null; toast(`${BACK_NAMES[l.back]} is your card back`); } };
+  const e = $('#rwEmail'); if (e) e.onclick = () => {
+    // the code box is already on screen after a round (or on Home): go there instead of a new sheet
+    const box = $('#keep_over') || $('#keep_home');
+    if (me && me.pending && box) { $('#backSheet').hidden = true; box.scrollIntoView({ block: 'center', behavior: reducedMotion() ? 'auto' : 'smooth' }); const f = box.querySelector('.k-code,.k-send'); if (f) setTimeout(() => f.focus(), 300); return; }
+    openKeep('rewards');
+  };
+  track('reward_shown', { level: l.id });
+}
 socket.on('pinged', (m) => {
   if (!m || !m.slug) return;
   Snd.play('chat'); buzz();
@@ -1129,7 +1356,7 @@ function showInvite(info) {
       <p class="err" id="invErr" role="alert"></p>
     </section>
     <button class="btn inv-not" id="invOwn">Not now · go to Home</button>`;
-  rememberInvite(info);
+  rememberInvite(info); noteRef(info.host);
   $('#invOwn').onclick = () => { track('invite_dismissed', { table_code: info.code }); showHome(); };
   const im = $('#invMine'); if (im) im.onclick = () => { showHome(); needSignIn(() => createTable('full_page')); };
   const sw = $('#invSwitch'); if (sw) sw.onclick = async () => { await switchUser(); };
@@ -1184,6 +1411,8 @@ async function showBoard(from) {
   $('#board').classList.toggle('from-tab', boardFrom === 'home');
   if (boardFrom === 'home') setHash('leaderboard');
   $$('#lbPeriod button').forEach((b) => b.setAttribute('aria-pressed', String(b.dataset.period === boardPeriod)));
+  $('#board').classList.toggle('inv', boardPeriod === 'inviters');
+  if (boardPeriod === 'inviters') return showInviters();
   $('#lbRows').innerHTML = SK.rows(8, 56); $('#lbRows').setAttribute('aria-busy', 'true');
   const r = await send('leaderboard', { game: boardGame, period: boardPeriod, limit: 50 }, true);
   $('#lbRows').removeAttribute('aria-busy');
@@ -1211,6 +1440,19 @@ async function showBoard(from) {
   $('#lbNote').textContent = (me ? '' : 'Sign in to get on the board. ') + 'A round counts when someone wins by playing their last card.';
 }
 $('#lbGames').addEventListener('click', (e) => { const b = e.target.closest('[data-g]'); if (b) { boardGame = b.dataset.g; showBoard(boardFrom); } });
+// who has brought the most friends (counted after each friend's first game)
+async function showInviters() {
+  $('#podium').innerHTML = ''; $('#lbGames').hidden = true; $('#mineBar').hidden = true;
+  $('#lbRows').innerHTML = SK.rows(6, 56); $('#lbRows').setAttribute('aria-busy', 'true');
+  const r = await send('inviters', {}, true);
+  $('#lbRows').removeAttribute('aria-busy');
+  if (view !== 'board' || boardPeriod !== 'inviters') return;
+  if (!r.ok) { $('#lbRows').innerHTML = '<li class="lbrow"><span></span><span class="nm"><b>Couldn’t load that. Try again.</b></span><span></span></li>'; return; }
+  $('#lbRows').setAttribute('start', '1');
+  $('#lbRows').innerHTML = r.rows.length ? r.rows.map((x) => `<li class="lbrow ${x.me ? 'me' : ''}"><span class="rk">${x.rank}</span><span class="nm"><b>${x.me ? 'You' : esc(x.name)} ${x.lvl ? badgeHTML(x.lvl) : ''}</b><small>${x.lvl ? esc(LV[x.lvl].name) + ' · ' : ''}${x.n} friend${x.n === 1 ? '' : 's'}</small></span><span class="w">${x.n}</span></li>`).join('')
+    : '<li class="lbrow"><span></span><span class="nm"><b>Nobody yet</b><small>Bring a friend who finishes a game and you’ll be first here.</small></span><span></span></li>';
+  $('#lbNote').textContent = 'Friends brought who finished a game. All time.' + (r.mine ? '' : me ? ' Bring a friend to get on this list.' : '');
+}
 $('#lbPeriod').addEventListener('click', (e) => { const b = e.target.closest('[data-period]'); if (b) { boardPeriod = b.dataset.period; showBoard(boardFrom); } });
 $('#boardBack').onclick = () => { if (boardFrom === 'game' && curCode) { show('game'); setHash(curCode); render(); } else showHome(); };
 
@@ -1443,7 +1685,11 @@ function render() {
 }
 
 /* ---------- lobby ---------- */
-function inviteLink() { return G.home ? location.origin + '/t/' + encodeURIComponent(G.home.slug) : location.origin + '/#' + G.code; }
+// a link shared by someone other than the host carries their name, so they get the credit for who it brings
+function inviteLink() {
+  const by = me && G.host !== G.me ? '?by=' + encodeURIComponent(me.name) : '';
+  return G.home ? location.origin + '/t/' + encodeURIComponent(G.home.slug) + by : location.origin + '/' + by + '#' + G.code;
+}
 function copyLink(link) { try { navigator.clipboard.writeText(link).then(() => toast('Link copied. Paste it in your group chat.'), () => toast(link)); } catch (e) { toast(link); } }
 function hostWaitHTML(what) {
   const hn = esc(nameOf(G.host));
@@ -1458,7 +1704,7 @@ function renderLobby() {
   const ruleText = `House rules: ${st.stack ? 'stacking +2/+4' : 'no stacking'} · ${st.drawUntil ? 'draw until you can play' : 'draw one card'}`;
   const link = inviteLink(), short = link.replace(/^https?:\/\//, '');
   const codeB = `<b class="lb-code">${esc(G.code)}</b>`;
-  const rows = `<ul class="plist">${ps.map((p) => `<li>${av(p.id, '', true)}<span class="nm">${p.id === G.me ? 'You' : esc(p.name)}</span><span class="tag">${p.id === G.host ? 'Host' : p.online ? (p.signedIn ? 'Ready' : 'Not signed in') : 'Away'}</span></li>`).join('')}</ul>${arrivalsHTML()}`;
+  const rows = `<ul class="plist">${ps.map((p) => `<li>${av(p.id, '', true)}<span class="nm">${p.id === G.me ? 'You' : esc(p.name)}${p.lvl ? ' ' + badgeHTML(p.lvl) : ''}</span><span class="tag">${p.id === G.host ? 'Host' : p.online ? (p.signedIn ? 'Ready' : 'Not signed in') : 'Away'}</span></li>`).join('')}</ul>${arrivalsHTML()}`;
   const table = `<section aria-labelledby="plh" class="lb-sec"><p class="eyebrow" id="plh">At the table · ${ps.length}</p>${rows}</section>`;
   const qrBox = `<div class="is-qr lb-qr" id="lbQr" hidden><img alt="QR code for your link" src="/qr.svg?u=${encodeURIComponent(link)}"><p class="note" style="margin:0">Friends in the room can point their camera here.</p></div>`;
   let top;
@@ -1468,6 +1714,7 @@ function renderLobby() {
         <a class="btn lb-wa" id="lbWa" href="${waHref(shareText(nameOf(G.host), link))}" target="_blank" rel="noopener">${WA_IC}Send on WhatsApp</a>
         <div class="lb-row2"><button class="btn lb-o" id="copyBtn">${COPY_IC}<span>Copy ${esc(short)}</span></button><button class="btn lb-o" id="qrBtn" aria-label="QR code" aria-expanded="false">${QR_IC}</button></div>
         ${qrBox}
+        <div id="lbNudge"></div>
         <p class="note" style="margin:0">Or they type code ${codeB} in Join with code.</p>
       </section>${table}`;
   } else if (host) {
@@ -1475,6 +1722,7 @@ function renderLobby() {
         <div class="lb-head"><h2 id="invh">Invite more</h2><span class="note">Code ${codeB} · or share link</span></div>
         <div class="lb-row3"><a class="btn lb-o" id="lbWa" href="${waHref(shareText(nameOf(G.host), link))}" target="_blank" rel="noopener">${WA_IC}WhatsApp</a><button class="btn lb-o" id="copyBtn">${COPY_IC}Copy link</button><button class="btn lb-o" id="qrBtn" aria-label="QR code" aria-expanded="false">${QR_IC}</button></div>
         ${qrBox}
+        <div id="lbNudge"></div>
       </section>`;
   } else {
     const hostOn = isOnline(G.host);
@@ -1497,6 +1745,11 @@ function renderLobby() {
   const wa = $('#lbWa'); if (wa) wa.onclick = () => track('invite_shared', { method: 'whatsapp', from: 'lobby' });
   const qb = $('#qrBtn'); if (qb) qb.onclick = () => { const q = $('#lbQr'); q.hidden = !q.hidden; qb.setAttribute('aria-expanded', String(!q.hidden)); };
   const rb = $('#rulesBtn'); if (rb) rb.onclick = () => { closeSheets(); $('#rules').hidden = false; };
+  if (host && me) loadRefs().then((f) => {
+    const el = $('#lbNudge'); if (!el || !f || !f.email || !f.next) return;
+    const prev = LEVELS.filter((x) => f.n >= x.n).pop(), base = prev ? prev.n : 0, left = f.next.n - f.n;
+    el.innerHTML = `<div class="lb-nudge">${miniBack(f.next.back, 30)}<span class="t"><span><b>${left} more friend${left === 1 ? '' : 's'}</b> unlock${left === 1 ? 's' : ''} ${BACK_NAMES[f.next.back]}</span><span class="bar" aria-hidden="true"><i style="width:${Math.round((100 * (f.n - base)) / (f.next.n - base))}%"></i></span></span><span class="muted">${f.n} / ${f.next.n}</span></div><p class="note" style="margin:6px 0 0">Friends count once they finish a game with you.</p>`;
+  });
   const sb = $('#startBtn'); if (sb) sb.onclick = () => { if (G.players.length < 2) { toast('Send your link first. You need one more player to deal.'); return; } send('start'); };
   wireClaim();
 }
@@ -1531,40 +1784,124 @@ let keepLater = false, keepInfo = null, keepAskedOpen = false, keepRoundAsked = 
 function needsKeep() { return !!me && (me.protect === 'none' || (emailOn && me.protect === 'pin')); }
 // ask once when the app opens (not mid-game); then after every finished round until they add one
 function maybeAskOnOpen() {
-  if (keepAskedOpen || !needsKeep() || view !== 'home' || curCode) return;
-  keepAskedOpen = true; setTimeout(() => { if (view === 'home' && needsKeep()) openKeep('open'); }, 900);
+  if (keepAskedOpen || !needsKeep() || !emailOn || view !== 'home' || curCode) return;
+  let a = { n: 0, at: 0 }; try { a = JSON.parse(load('lc-keep-asks') || '{"n":0,"at":0}'); } catch (e) {}
+  const gap = a.n < 3 ? 20 * 3600e3 : 7 * 864e5;
+  if (Date.now() - a.at < gap) return;
+  keepAskedOpen = true;
+  setTimeout(() => { if (view === 'home' && needsKeep() && !$$('.sheet:not([hidden])').length) { store('lc-keep-asks', JSON.stringify({ n: a.n + 1, at: Date.now() })); openKeep('open'); } }, 1200);
 }
+const SHIELD_IC = '<svg width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 3l7 3v5c0 4.5-3 8.5-7 10-4-1.5-7-5.5-7-10V6z"/><path d="M9 12l2 2 4-4"/></svg>';
+// your own numbers, for "Don't lose your 57 wins"
+let myStats = null;
+async function loadMyStats() {
+  if (myStats && Date.now() - myStats.at < 60000) return myStats;
+  const r = await send('leaderboard', { game: 'all', period: 'all', limit: 1 }, true);
+  const m = (r.ok && r.mine) || {};
+  myStats = { wins: m.wins || 0, played: m.played || 0, rank: m.rank || null, at: Date.now() };
+  return myStats;
+}
+function confirmInfo() { let c = null; try { c = JSON.parse(load('lc-confirm') || 'null'); } catch (e) {} return c && Date.now() - c.at < 9 * 60000 ? c : null; }
+// a small card with the email field right in it: on Home, and after a round
+function keepCardHTML(where, won) {
+  if (!me) return '';
+  if (me.pending) {
+    const c = confirmInfo();
+    return `<section class="keep2" id="keep_${where}" aria-labelledby="kt_${where}"><div class="k-top">${SHIELD_IC}<div><b id="kt_${where}">Confirm your email</b><p>${c ? `Type the code we sent to ${esc(me.pending)}.` : `We’ll send a code to ${esc(me.pending)}.`} It keeps @${esc(me.name)} yours on any phone.</p></div></div>
+      ${c ? `<input class="inp pin-inp k-code" maxlength="6" inputmode="numeric" pattern="[0-9]*" autocomplete="one-time-code" placeholder="••••••" aria-label="6-digit code">` : `<button class="btn gold block k-send" style="min-height:52px">Send me the code</button>`}
+      <p class="err k-err" role="alert"></p>
+      <div class="k-links"><button class="linkbtn k-resend">${c ? 'Send a new code' : ''}</button><button class="linkbtn muted k-change">Change email</button></div></section>`;
+  }
+  if (!needsKeep() || !emailOn) return '';
+  const title = won ? 'Keep this win safe' : `Keep @${esc(me.name)} yours`;
+  const line = won ? 'Add your email so your wins follow you to any phone.' : where === 'home' ? 'Your wins and rank are only on this phone. Add an email to sign in anywhere.' : 'Add your email so your wins follow you to any phone.';
+  return `<section class="keep2" id="keep_${where}" aria-labelledby="kt_${where}"><div class="k-top">${SHIELD_IC}<div><b id="kt_${where}">${title}</b><p>${line}</p></div></div>
+    <form class="k-row k-form"><input class="inp k-email" type="email" inputmode="email" autocomplete="email" maxlength="254" placeholder="you@example.com" aria-label="Your email"><button class="btn gold">Send code</button></form>
+    <p class="err k-err" role="alert"></p></section>`;
+}
+let keepDraft = null; // { where, v, focus } so a redraw of the round-over sheet doesn't wipe what's typed
+function wireKeepCard(where) {
+  const box = $('#keep_' + where); if (!box) return;
+  const field = box.querySelector('.k-email,.k-code');
+  if (field) {
+    if (keepDraft && keepDraft.where === where && keepDraft.kind === field.className) { field.value = keepDraft.v; if (keepDraft.focus) { field.focus(); try { field.setSelectionRange(field.value.length, field.value.length); } catch (e) {} } }
+    const save = () => { keepDraft = { where, kind: field.className, v: field.value, focus: document.activeElement === field }; };
+    field.addEventListener('input', save); field.addEventListener('focus', save); field.addEventListener('blur', () => setTimeout(() => { if (keepDraft && keepDraft.where === where) keepDraft.focus = document.activeElement === field || (document.activeElement === document.body && keepDraft.focus); }, 0));
+  }
+  const err = box.querySelector('.k-err');
+  const f = box.querySelector('.k-form');
+  if (f) f.onsubmit = async (e) => {
+    e.preventDefault();
+    const v = box.querySelector('.k-email').value.trim(), fix = emailTypo(v);
+    if (!looksEmail(v)) { err.textContent = 'That doesn’t look like an email address.'; return; }
+    if (fix && box.dataset.typo !== v) { box.dataset.typo = v; err.innerHTML = `Did you mean <button type="button" class="linkbtn k-fix">${esc(fix)}</button>?`; box.querySelector('.k-fix').onclick = () => { box.querySelector('.k-email').value = fix; err.textContent = ''; }; return; }
+    const r = await withBusy(f.querySelector('.btn'), 'Sending…', () => send('emailStart', { purpose: 'add', who: v }, true));
+    if (r.busy) return;
+    if (!r.ok) { err.textContent = r.error || 'Couldn’t send a code.'; return; }
+    track('keep_started', { from: where }); openKeep(where, { id: r.id, to: r.to });
+  };
+  const code = box.querySelector('.k-code');
+  if (code) code.oninput = async () => {
+    code.value = code.value.replace(/\D/g, '').slice(0, 6);
+    if (code.value.length !== 6) return;
+    const c = confirmInfo(); if (!c) return;
+    code.disabled = true;
+    const r = await send('emailVerify', { id: c.id, code: code.value }, true);
+    code.disabled = false;
+    if (!r.ok) { err.textContent = r.error || 'That code didn’t work.'; code.value = ''; code.focus(); return; }
+    store('lc-confirm', ''); me.protect = 'email'; me.pending = null; saveMe(); myRefs = null;
+    keepInfo = { to: r.to }; openKeep(where, null, 'done');
+    rerender();
+  };
+  const sendNew = async () => {
+    const r = await send('emailStart', { purpose: 'confirm' }, true);
+    if (!r.ok) { err.textContent = r.error || 'Couldn’t send a code.'; return; }
+    store('lc-confirm', JSON.stringify({ id: r.id, at: Date.now() })); toast('Code sent to ' + r.to);
+    box.outerHTML = keepCardHTML(where); wireKeepCard(where); const k = $('#keep_' + where + ' .k-code'); if (k) k.focus();
+  };
+  const sb = box.querySelector('.k-send'); if (sb) sb.onclick = sendNew;
+  const rs = box.querySelector('.k-resend'); if (rs && rs.textContent) rs.onclick = sendNew;
+  const ch = box.querySelector('.k-change'); if (ch) ch.onclick = () => openKeep(where);
+}
+function paintKeepHome() { const b = $('#keepHome'); if (!b) return; b.innerHTML = keepCardHTML('home'); wireKeepCard('home'); }
 function maybeAskAfterRound() {
   if (!G || G.practice || G.admin || G.status !== 'over' || !needsKeep() || !G.order.includes(G.me)) return;
   const k = G.code + ':' + G.round; if (keepRoundAsked === k) return; keepRoundAsked = k;
   setTimeout(() => { if (G && G.status === 'over' && needsKeep() && $('#keepSheet').hidden) openKeep('round_over'); }, 1600);
 }
-function openKeep(from) {
+function openKeep(from, preset, startStep) {
   track('keep_shown', { from, method: emailOn ? 'email' : 'pin' });
   closeSheets();
+  if (preset) keepInfo = preset;
   const card = $('#keepSheetCard');
   const paint = (step) => {
     const nm = esc(me.name);
     card.innerHTML = `<span class="grab" aria-hidden="true"></span>
       <button class="iconbtn sheet-close" data-close="keepSheet" aria-label="Close"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" aria-hidden="true"><path d="M6 6l12 12M18 6L6 18"/></svg></button>
-      ${step === 'email' ? `<div class="who-big">${avatarFor(me.name.toLowerCase(), me.name, { size: 'lg' })}<div><h3 id="kpT">${from === 'round_over' ? 'Add your email?' : me.protect === 'pin' ? `Keep ${nm} safe` : `Keep @${nm} yours`}</h3><p>${from === 'round_over' ? 'Round done. Takes 10 seconds, then your wins follow you to any phone.' : me.protect === 'pin' ? 'Sign in on any phone with a code. Your name, wins and PIN all stay.' : 'Add your email so your wins follow you to any phone.'}</p></div></div>
+      ${step === 'email' ? `<span style="color:var(--gold)">${SHIELD_IC}</span><div><h3 id="kpT" style="font-size:26px;margin:0 0 6px">${me.pending ? 'Change your email' : me.protect === 'pin' ? `Keep ${nm} safe` : `Keep @${nm} yours`}</h3><p style="margin:0;color:var(--soft);line-height:1.45">${me.protect === 'pin' ? 'Sign in on any phone with a code. Your name, wins and PIN all stay.' : `Right now @${nm} only lives on this phone. Lose the phone or clear the browser and it’s gone.`}</p></div>
+        <div class="kstats" id="kpStats" aria-label="Your numbers"><div><b>–</b><span>Wins</span></div><div><b>–</b><span>Games</span></div><div><b>–</b><span>Rank</span></div></div>
         <form id="kpForm" style="display:flex;flex-direction:column;gap:12px"><label class="fld" for="kpEmail">Your email<input id="kpEmail" class="inp" type="email" inputmode="email" autocomplete="email" placeholder="you@example.com" maxlength="254"></label>
-        <p class="note" style="margin:0">Only used to sign you in on a new phone. Never shown to other players. No newsletters.</p>
-        <p class="err" id="kpErr" role="alert"></p><button class="btn gold block" style="min-height:54px">Send me a code</button>
-        <button type="button" class="linkbtn" id="kpLater" style="align-self:center;color:var(--soft)">Not now</button>
-        <p class="note" style="text-align:center;margin:-8px 0 0">${from === 'round_over' ? 'We’ll ask after each round until you add one.' : 'If you skip, we’ll ask again after your next round.'}</p></form>`
+        <p class="err" id="kpErr" role="alert"></p><button class="btn gold block" style="min-height:54px">Send code</button>
+        <p class="note" style="text-align:center;margin:0">Only used to sign you in. Never shown to other players. Friend rewards need an email too.</p>
+        <button type="button" class="linkbtn" id="kpLater" style="align-self:center;color:var(--soft);min-height:44px">${from === 'open' ? 'Remind me tomorrow' : 'Not now'}</button></form>`
       : step === 'code' ? `<div><h3 id="kpT" style="font-size:24px;margin:0 0 6px">Check your email</h3><p style="margin:0;font-size:16px;line-height:1.45;color:var(--soft)">We sent a 6-digit code to <b style="color:var(--ink)">${esc(keepInfo.to)}</b>. It works for 10 minutes.</p></div>
         <form id="kpForm" style="display:flex;flex-direction:column;gap:12px"><label class="fld" for="kpCode">6-digit code<input id="kpCode" class="inp pin-inp" maxlength="6" inputmode="numeric" pattern="[0-9]*" autocomplete="one-time-code" placeholder="••••••"></label>
         <p class="err" id="kpErr" role="alert"></p><button class="btn gold block" style="min-height:54px">Confirm</button><button type="button" class="linkbtn" id="kpBack" style="align-self:center">Use a different email</button></form>`
       : step === 'pin' ? `<div class="who-big">${avatarFor(me.name.toLowerCase(), me.name, { size: 'lg' })}<div><h3 id="kpT">Keep @${nm} yours</h3><p>Pick a PIN to sign in on another phone.</p></div></div>
         <form id="kpForm" style="display:flex;flex-direction:column;gap:12px"><label class="fld" for="kpPin">Choose a 4-digit PIN<input id="kpPin" class="inp pin-inp" maxlength="4" inputmode="numeric" pattern="[0-9]*" autocomplete="new-password" type="password" placeholder="••••"></label>
         <p class="err" id="kpErr" role="alert"></p><button class="btn gold block" style="min-height:54px">Save PIN</button></form>`
-      : `<div class="who-big">${avatarFor(me.name.toLowerCase(), me.name, { size: 'lg' })}<div><h3 id="kpT">@${nm} is yours</h3><p>${me.protect === 'email' ? 'Sign in anywhere with a code to ' + esc(keepInfo ? keepInfo.to : 'your email') + '.' : 'Sign in on another phone with your PIN.'}</p></div></div>
+      : `<span class="big-ok"><svg width="36" height="36" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="3" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M5 12.5l4.5 4.5L19 7.5"/></svg></span>
+        <div style="text-align:center"><h3 id="kpT" style="font-size:26px;margin:0 0 6px">@${nm} is yours</h3><p style="margin:0;color:var(--soft);line-height:1.45">${me.protect === 'email' ? `Sign in on any phone with <b style="color:var(--ink)">${esc(keepInfo && keepInfo.to ? keepInfo.to : 'your email')}</b> and a code.${myStats && myStats.wins ? ` Your ${myStats.wins} win${myStats.wins === 1 ? '' : 's'} come with you.` : ''}` : 'Sign in on another phone with your PIN.'}</p>
+        ${me.protect === 'email' ? '<p class="note" style="margin:8px 0 0">Friend rewards are on: bring a friend to earn your first badge.</p>' : ''}</div>
         <button class="btn gold block" data-close="keepSheet" style="min-height:54px">Done</button>`}`;
     const f = $('#kpForm'); if (!f) return;
     const err = $('#kpErr');
-    if (step === 'email') { $('#kpLater').onclick = () => { track('keep_skipped', { from }); $('#keepSheet').hidden = true; }; setTimeout(() => $('#kpEmail').focus(), 40); f.onsubmit = async (e) => {
+    if (step === 'email') { $('#kpLater').onclick = () => { track('keep_skipped', { from }); $('#keepSheet').hidden = true; };
+      loadMyStats().then((m) => { const el = $('#kpStats'); if (!el) return; const v = [m.wins, m.played, m.rank ? '#' + m.rank : '–']; el.querySelectorAll('b').forEach((b, i) => { b.textContent = v[i]; }); if (m.wins && !me.pending && me.protect !== 'pin') $('#kpT').textContent = `Don’t lose your ${m.wins} win${m.wins === 1 ? '' : 's'}`; });
+      f.onsubmit = async (e) => {
       e.preventDefault(); const b = f.querySelector('.btn.gold');
+      const v = $('#kpEmail').value.trim(), fix = emailTypo(v);
+      if (fix && f.dataset.typo !== v) { f.dataset.typo = v; err.innerHTML = `Did you mean <button type="button" class="linkbtn" id="kpFix">${esc(fix)}</button>?`; $('#kpFix').onclick = () => { $('#kpEmail').value = fix; err.textContent = ''; }; return; }
       const r = await withBusy(b, 'Sending code…', () => send('emailStart', { purpose: 'add', who: $('#kpEmail').value }, true));
       if (r.busy) return;
       if (!r.ok) { err.textContent = r.error || 'Couldn’t send a code.'; return; }
@@ -1579,7 +1916,7 @@ function openKeep(from) {
         const r = await withBusy(b, 'Checking code…', () => send('emailVerify', { id: keepInfo.id, code: $('#kpCode').value }, true));
         if (r.busy) return;
         if (!r.ok) { err.textContent = r.error || 'That code didn’t work.'; $('#kpCode').value = ''; return; }
-        me.protect = 'email'; paint('done'); paintFbDots(); if (G && G.status === 'over') render(); else if (view === 'home') showHome(homeTab);
+        keepInfo.to = r.to || keepInfo.to; me.protect = 'email'; me.pending = null; store('lc-confirm', ''); saveMe(); myRefs = null; track('keep_done', { from }); paint('done'); paintFbDots(); if (G && G.status === 'over') render(); else if (view === 'home') showHome(homeTab);
       };
     }
     if (step === 'pin') {
@@ -1592,11 +1929,13 @@ function openKeep(from) {
       };
     }
   };
-  paint(emailOn ? 'email' : 'pin');
+  paint(startStep || (preset ? 'code' : emailOn ? 'email' : 'pin'));
   $('#keepSheet').hidden = false;
 }
 
 function wireOver() {
+  wireKeepCard('over');
+  if (rewardQueue.length) setTimeout(maybeShowReward, 1500);
   const ob = $('#overBoard'); if (ob) ob.onclick = () => showBoard('game');
   const oc = $('#overChat'); if (oc) oc.onclick = openChat;
   const po = $('#prOpen'); if (po) po.onclick = () => { endPractice(); showHome(); needSignIn(() => createTable('practice')); };
@@ -1735,7 +2074,7 @@ function seatsHTML() {
     } else if (off && !G.practice) { sub = 'offline'; cls = 'warn'; }
     else if (playing && u === nextU) { sub = 'next'; cls = c === 1 ? 'warn' : ''; }
     const aria = `${me ? 'You' : esc(nameOf(u))}, ${c} card${c === 1 ? '' : 's'}${isCur ? ', playing now' : ''}${off && !me ? ', offline' : ''}`;
-    return `<li class="t2-tag ${isCur ? 'cur' : ''} ${off && !me ? 'off' : ''} ${me ? 'me' : ''}" data-u="${esc(u)}" aria-label="${aria}"${isCur ? ' aria-current="true"' : ''}><span class="qavw">${av(u, '', false)}<span class="qct ${c === 1 ? 'one' : ''}" aria-hidden="true">${c}</span></span><span class="t2-who"><b>${me ? 'You' : esc(nameOf(u))}</b><span class="t2-sub ${cls}" aria-hidden="true">${sub}</span></span></li>`;
+    return `<li class="t2-tag ${isCur ? 'cur' : ''} ${off && !me ? 'off' : ''} ${me ? 'me' : ''}" data-u="${esc(u)}" aria-label="${aria}"${isCur ? ' aria-current="true"' : ''}><span class="qavw">${av(u, '', false)}<span class="qct ${c === 1 ? 'one' : ''}" aria-hidden="true">${c}</span>${lvlOf(u) ? badgeHTML(lvlOf(u), 'onav') : ''}</span><span class="t2-who"><b>${me ? 'You' : esc(nameOf(u))}</b><span class="t2-sub ${cls}" aria-hidden="true">${sub}</span></span></li>`;
   }).join('');
   const cols = row.length === 4 ? 'c4' : row.length === 2 ? 'c2' : '';
   return `<section class="t2-seats ${row.length > 6 ? 'many' : ''}" aria-label="Seats, in play order">
@@ -1808,7 +2147,7 @@ function renderPhoneTable({ prevScroll, seated, hand, myTurn, R }) {
     <div class="center t2-mid ${over ? 'won' : ''}">
       ${over ? '' : `<div class="piles">
         <div class="pilecol">
-          <button class="drawpile ${myTurn && !G.drew ? 'can' : ''}" id="drawPile" aria-label="Draw a card, ${G.deckCount} left" style="width:${D + 6}px;height:${Math.round(D * 1.52) + 6}px">${backHTML(D, 'shadow')}${backHTML(D)}</button>
+          <button class="drawpile ${myTurn && !G.drew ? 'can' : ''}" id="drawPile" aria-label="Draw a card, ${G.deckCount} left" style="width:${D + 6}px;height:${Math.round(D * 1.52) + 6}px">${backHTML(D, 'shadow', G.deckBack)}${backHTML(D, '', G.deckBack)}</button>
           ${seated && playing ? `<button class="drawbtn ${take ? 'take' : keep ? 'keep' : ''}" id="drawBtn" data-a="${keep ? 'pass' : 'draw'}" ${myTurn ? '' : 'disabled'}><i class="spin" aria-hidden="true"></i><span>${dlabel}</span></button>` : `<span class="pilelbl">${G.deckCount} left</span>`}
         </div>
         <div class="pilecol discard-wrap">
@@ -2050,7 +2389,7 @@ function ringHTML(myTurn) {
     <div class="ring-center">
       ${revTag ? '<span class="revtag">⇄ Direction reversed</span>' : ''}
       <div class="piles">
-        <button class="drawpile ${myTurn && !G.drew ? 'can' : ''}" id="drawPile" aria-label="Draw a card${isWide() ? ' (D)' : ''}, ${G.deckCount} left" style="width:calc(var(--dw) + 6px);height:calc(var(--dw) * 1.52 + 6px)">${backHTML('var(--dw)', 'shadow')}${backHTML('var(--dw)')}</button>
+        <button class="drawpile ${myTurn && !G.drew ? 'can' : ''}" id="drawPile" aria-label="Draw a card${isWide() ? ' (D)' : ''}, ${G.deckCount} left" style="width:calc(var(--dw) + 6px);height:calc(var(--dw) * 1.52 + 6px)">${backHTML('var(--dw)', 'shadow', G.deckBack)}${backHTML('var(--dw)', '', G.deckBack)}</button>
         <div class="discard-wrap">
           ${G.pending > 0 ? `<span class="stackb">+${G.pending}</span>` : ''}
           <div class="discard" style="--cur:${cur}">${top ? cardHTML(top, { w: 'var(--cw)', cls: lastTopV !== G.v && !fxFlying ? 'pop' : '' }) : ''}</div>
@@ -2223,7 +2562,7 @@ function overHTML() {
   }
   const askAlerts = pushSupported() && Notification.permission === 'default' && !load('lc-push-asked');
   const rec = recorded && recorded.round === G.round ? recorded : null;
-  const keep = needsKeep() && G.order.includes(G.me);
+  const keep = (needsKeep() || !!(me && me.pending)) && G.order.includes(G.me);
   return `<div class="sheet over-sheet"><div class="sheet-card" role="dialog" aria-labelledby="winT">
     <span class="grab" aria-hidden="true"></span>
     ${head('Round ' + (G.round || 1), title, rec ? `<span class="ov-rec">${ICON.trophy}+1${rec.rank ? ' · #' + rec.rank : ''}</span>` : '')}
@@ -2231,7 +2570,7 @@ function overHTML() {
       ${ps.map((u) => `<div class="ov-row">${av(u, 'sm')}<b>${nm(u)}</b><span class="ov-left">${left(u)}</span><span class="ov-n">${G.wins[u] || 0}</span></div>`).join('')}</div>
     ${readyHTML()}
     <div class="ov-btns"><button class="btn ov-b" id="overBoard">${ICON.rank || ''}Ranks</button><button class="btn ov-b" id="overChat">${ICON_CHAT}<span id="overChatN">Chat${unread ? ' · ' + (unread > 9 ? '9+' : unread) : ''}</span></button><button class="btn ov-b out" id="overLeave">${LV_ICON.out.replace('width="22" height="22"', 'width="18" height="18"')}Leave</button></div>
-    ${keep ? `<div class="keep-card" id="keepCard"><span class="t"><b>Keep @${esc(me.name)} yours</b><span>${emailOn ? 'Add your email so your wins follow you to any phone.' : 'Pick a PIN so you can sign in on another phone.'}</span></span><button class="btn sm light" id="keepOpen">${emailOn ? 'Add email' : 'Pick a PIN'}</button></div>` : ''}
+    ${keep && emailOn ? keepCardHTML('over', G.winner === G.me) : keep ? `<div class="keep-card" id="keepCard"><span class="t"><b>Keep @${esc(me.name)} yours</b><span>Pick a PIN so you can sign in on another phone.</span></span><button class="btn sm light" id="keepOpen">Pick a PIN</button></div>` : ''}
     ${askAlerts && !keep ? `<div class="alert-ask" id="alertAsk"><span class="t"><b>Get a nudge on your turn?</b><span>Only for your turn and round results.</span></span><button class="btn sm" id="alertNo">Not now</button><button class="btn sm light" id="alertYes">Turn on</button></div>` : ''}
   </div></div>`;
 }
@@ -2632,7 +2971,7 @@ async function loadNewPlayers() {
   const groups = [];
   for (const x of L) { const k = x.joined ? dayLabel(x.joined) : 'Unknown day'; const g = groups[groups.length - 1]; if (g && g.k === k) g.rows.push(x); else groups.push({ k, rows: [x] }); }
   list.innerHTML = groups.map((g) => `<h3>${esc(g.k)} · ${g.rows.length}</h3><ul>${g.rows.map((x) => {
-    const bits = [x.joined ? 'Joined ' + time(x.joined) : '', x.games ? `${x.games} game${x.games === 1 ? '' : 's'}${x.wins ? ' · ' + x.wins + ' win' + (x.wins === 1 ? '' : 's') : ''}` : 'No games yet', x.lastGame ? 'last game ' + ago(r.now - x.lastGame) + ' ago' : '', x.activeDays > 1 ? `on ${x.activeDays} days` : ''].filter(Boolean).join(' · ');
+    const bits = [x.joined ? 'Joined ' + time(x.joined) : '', x.ref ? 'via @' + esc(x.ref) : '', x.games ? `${x.games} game${x.games === 1 ? '' : 's'}${x.wins ? ' · ' + x.wins + ' win' + (x.wins === 1 ? '' : 's') : ''}` : 'No games yet', x.lastGame ? 'last game ' + ago(r.now - x.lastGame) + ' ago' : '', x.activeDays > 1 ? `on ${x.activeDays} days` : ''].filter(Boolean).join(' · ');
     const chip = x.protect === 'email' ? `<span class="pc email" title="${esc(x.email || '')}">Email</span>` : x.protect === 'pin' ? '<span class="pc">PIN</span>' : '<span class="pc none">No email</span>';
     return `<li>${avatarFor(x.name.toLowerCase(), x.name, { size: 'sm' })}<span class="pt"><b>${esc(x.name)}</b><span>${bits}</span></span>${chip}</li>`;
   }).join('')}</ul>`).join('');
