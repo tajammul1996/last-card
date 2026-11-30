@@ -775,7 +775,7 @@ function showHome(tab) {
   authBox.hidden = !!me; $('#newGameBox').hidden = !me;
   if (!me) { afterSignIn = null; authJoinLabel = ''; $('#homeAuthSlot').appendChild($('#siForm')); renderAuth(); }
   else if (!$('#signin').contains($('#siForm'))) $('#siTitle').after($('#siForm'));
-  paintKeepHome();
+  paintKeepHome(); paintRewHome();
   if (rewardQueue.length) setTimeout(maybeShowReward, 600);
   const box = $('#rejoinBox');
   if (last && me && !last.mine) {
@@ -1101,8 +1101,10 @@ async function loadRefs(force) {
 const nextLine = (f) => !f.next ? 'You’ve reached the top level.' : `${f.n === 0 ? 'Bring your first friend' : `<b>${f.next.n - f.n} more friend${f.next.n - f.n === 1 ? '' : 's'}</b>`} ${f.n === 0 ? 'to become a' : 'makes you'} ${f.next.name} and unlocks the ${BACK_NAMES[f.next.back]} card back.`;
 async function paintFriends() {
   const f = await loadRefs(); const box = $('#yFriends'); if (!box || !f) return;
+  if (load('lc-rew-new')) { store('lc-rew-new', ''); paintFbDots(); }
+  store('lc-rew-seen', '1');
   box.removeAttribute('aria-busy');
-  const prev = LEVELS.filter((x) => f.n >= x.n).pop(), base = prev ? prev.n : 0, pct = f.next ? Math.round((100 * (f.n - base)) / (f.next.n - base)) : 100;
+  const pct = f.next ? Math.round((100 * f.n) / f.next.n) : 100;
   const shown = f.list.slice(0, 8);
   box.innerHTML = `<div class="fr-head"><h2 id="yfT">Friends you brought</h2><span class="fr-n">${f.n}</span></div>
     <div class="fr-levels">${LEVELS.map((l) => `<div class="fr-lv ${f.n >= l.n && f.email ? '' : 'off'}">${badgeHTML(l.id, 'lg', !(f.n >= l.n && f.email))}<b>${l.name}</b><span>${l.n} friend${l.n === 1 ? '' : 's'}${f.n >= l.n ? ' · done' : ''}</span></div>`).join('')}</div>
@@ -1151,10 +1153,30 @@ async function openBacks() {
   };
   paint();
 }
+// Home: one card that says the feature exists and how close you are. "New" until it's tapped.
+async function paintRewHome() {
+  const box = $('#rewHome'); if (!box) return;
+  if (!me) { box.innerHTML = ''; return; }
+  const f = await loadRefs(); if (!f || view !== 'home') return;
+  const isNew = !load('lc-rew-seen'), prev = LEVELS.filter((x) => f.n >= x.n).pop(), base = prev ? prev.n : 0;
+  let art, title, sub, pct = 0, dim = false;
+  if (!f.email) { art = 'midnight'; dim = true; title = 'Bring friends, earn card backs'; sub = f.n ? `You’ve brought ${f.n}. Add your email to collect your rewards.` : 'Add your email to start earning.'; }
+  else if (!f.next) { art = f.back; title = `${esc(f.level.name)} · ${f.n} friends`; sub = 'You’ve unlocked every card back.'; pct = 100; }
+  else if (!f.n) { art = f.next.back; title = `Bring a friend, unlock ${BACK_NAMES[f.next.back]}`; sub = `They count once they finish a game · 0 / ${f.next.n}`; }
+  else { const left = f.next.n - f.n; art = f.next.back; title = `${esc(f.level ? f.level.name : 'Friends')} · ${f.n} friend${f.n === 1 ? '' : 's'}`; sub = `${left} more unlock${left === 1 ? 's' : ''} ${BACK_NAMES[f.next.back]} · ${f.n} / ${f.next.n}`; pct = Math.round((100 * f.n) / f.next.n); }
+  box.innerHTML = `<button type="button" class="rewcard ${dim ? 'dim' : ''}" id="rewCard" aria-label="Friend rewards: ${esc(title.replace(/<[^>]+>/g, ''))}. ${esc(sub)}">
+    ${miniBack(art, 40)}<span class="t"><span class="top"><b>${title}</b>${f.email && f.level ? badgeHTML(f.level.id) : ''}${isNew ? '<span class="newpill">New</span>' : ''}</span>
+    <span class="sub">${sub}</span>${f.email ? `<span class="bar" aria-hidden="true"><i style="width:${pct}%"></i></span>` : ''}</span><span class="rw-chev" aria-hidden="true">›</span></button>`;
+  $('#rewCard').onclick = () => {
+    store('lc-rew-seen', '1'); track('rewards_card_tapped', { friends: f.n, email: f.email });
+    if (!f.email) { const k = $('#keep_home'); if (k) { k.scrollIntoView({ block: 'center', behavior: reducedMotion() ? 'auto' : 'smooth' }); const i = k.querySelector('.k-email,.k-code,.k-send'); if (i) setTimeout(() => i.focus(), 300); } else openKeep('rewards'); return; }
+    showHome('you'); setTimeout(() => { const y = $('#yFriends'); if (y) y.scrollIntoView({ block: 'start', behavior: reducedMotion() ? 'auto' : 'smooth' }); }, 80);
+  };
+}
 // someone you brought finished their first game. A new level gets its own moment, but never mid-turn.
 let rewardQueue = [];
 socket.on('friendCounted', (x) => {
-  myRefs = null;
+  myRefs = null; store('lc-rew-new', '1'); paintFbDots(); if (view === 'home' && homeTab !== 'you') paintRewHome();
   if (!x.level) { toast(`${x.friend} finished their first game. You’ve brought ${x.n} friend${x.n === 1 ? '' : 's'}.`); if (view === 'home' && homeTab === 'you') paintFriends(); return; }
   rewardQueue.push(x); maybeShowReward();
 });
@@ -1748,7 +1770,7 @@ function renderLobby() {
   if (host && me) loadRefs().then((f) => {
     const el = $('#lbNudge'); if (!el || !f || !f.email || !f.next) return;
     const prev = LEVELS.filter((x) => f.n >= x.n).pop(), base = prev ? prev.n : 0, left = f.next.n - f.n;
-    el.innerHTML = `<div class="lb-nudge">${miniBack(f.next.back, 30)}<span class="t"><span><b>${left} more friend${left === 1 ? '' : 's'}</b> unlock${left === 1 ? 's' : ''} ${BACK_NAMES[f.next.back]}</span><span class="bar" aria-hidden="true"><i style="width:${Math.round((100 * (f.n - base)) / (f.next.n - base))}%"></i></span></span><span class="muted">${f.n} / ${f.next.n}</span></div><p class="note" style="margin:6px 0 0">Friends count once they finish a game with you.</p>`;
+    el.innerHTML = `<div class="lb-nudge">${miniBack(f.next.back, 30)}<span class="t"><span><b>${left} more friend${left === 1 ? '' : 's'}</b> unlock${left === 1 ? 's' : ''} ${BACK_NAMES[f.next.back]}</span><span class="bar" aria-hidden="true"><i style="width:${Math.round((100 * f.n) / f.next.n)}%"></i></span></span><span class="muted">${f.n} / ${f.next.n}</span></div><p class="note" style="margin:6px 0 0">Friends count once they finish a game with you.</p>`;
   });
   const sb = $('#startBtn'); if (sb) sb.onclick = () => { if (G.players.length < 2) { toast('Send your link first. You need one more player to deal.'); return; } send('start'); };
   wireClaim();
@@ -2594,7 +2616,7 @@ function whenText(t) {
 function paintFbDots() {
   const on = fbUnread > 0;
   $('#fbBtn').hidden = !me; $('#fbDot').hidden = !on; $('#menuFbDot').hidden = !on;
-  $('#youDot').hidden = !(on || needsKeep());
+  $('#youDot').hidden = !(on || needsKeep() || load('lc-rew-new') === '1');
   const md = $('#menuBtnDot'); if (md) md.hidden = !on;
   $('#fbBtn').setAttribute('aria-label', on ? `Feedback, ${fbUnread} new repl${fbUnread === 1 ? 'y' : 'ies'}` : 'Feedback');
 }
