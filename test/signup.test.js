@@ -113,6 +113,20 @@ async function playRound(host, players) {
   const hp = amy.view.players.find((p) => p.name === 'su_host');
   assert(hp.lvl === 'dealer', 'badge on the host seat');
 
+  // powers at the deal: the host (a Dealer with an email) gets Swap; it works on their turn and everyone sees it
+  await host.call('start'); await sleep(150);
+  assert(host.view.powers && host.view.powers.me && host.view.powers.me.have.join() === 'swap' && host.view.powers.me.left === 1, 'host has Swap: ' + JSON.stringify(host.view.powers));
+  for (let k = 0; k < 40 && host.view.order[host.view.turn] !== host.view.me; k++) {
+    const w = amy.view; await amy.call(w.drew ? 'pass' : 'draw'); await sleep(20);
+  }
+  const hand0 = host.view.hand.length;
+  const pr = await host.call('power', { kind: 'swap', i: 0 }); await sleep(80);
+  assert(pr.ok && host.view.hand.length === hand0 && host.view.powers.me.left === 0 && host.view.fresh && host.view.fresh.kind === 'swap', 'swap used: ' + JSON.stringify(pr));
+  assert(amy.view.powers.used[host.view.me] && /used Swap/.test(amy.view.log.slice(-1)[0].msg), 'amy sees it');
+  assert(!(await host.call('power', { kind: 'swap', i: 0 })).ok, 'once a round');
+  // the host can switch powers off between rounds
+  assert(!(await host.call('setting', { key: 'powers' })).ok, 'not mid-round');
+
   // rewards need an email: ben has a count but no confirmed email yet
   await sleep(50);
   f = await ben.call('myFriends');

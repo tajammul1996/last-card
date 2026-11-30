@@ -1296,6 +1296,65 @@ html:not(.booted) #home,html:not(.booted) #tabbar{display:none}
 .rewcard .rw-chev{color:var(--muted);font-size:22px;line-height:1}
 .rewcard.dim .mback{filter:saturate(.5) brightness(.75)}
 .newpill{padding:2px 8px;border-radius:999px;background:#6ee7f2;color:#062033;font:800 11px var(--body);letter-spacing:.04em}
+
+/* ===== powers (violet is only ever used for powers) ===== */
+:root{--pw:#b69cff;--pw-ink:#1b0f3d;--pw-soft:#d4c6ff}
+.pwbtn{display:inline-flex;align-items:center;justify-content:center;gap:6px;min-height:44px;padding:0 16px;border-radius:999px;border:0;background:var(--pw);color:var(--pw-ink);font:800 14px var(--body);white-space:nowrap;flex:none;cursor:pointer;letter-spacing:0;text-transform:none}
+.pwbtn .bolt{width:16px;height:16px}
+.pwbtn.big{width:100%;min-height:54px;border-radius:16px;font-size:17px;box-shadow:0 0 0 6px rgba(182,156,255,.16)}
+.pwbtn.used{background:rgba(245,239,227,.08);color:var(--muted);cursor:default}
+.handlbl.has-pw{min-height:44px}
+.slot-row{display:flex;gap:8px;align-items:stretch}.slot-row>.lcbtn,.slot-row>.lcdone{flex:1}
+.slot-row .pwbtn{min-height:auto;border-radius:16px;padding:0 14px}
+.swapbar{display:flex;align-items:center;gap:10px;min-height:52px;padding:6px 8px 6px 14px;border-radius:14px;background:rgba(182,156,255,.14);border:1px solid rgba(182,156,255,.5);color:var(--ink)}
+.swapbar .bolt{color:var(--pw);flex:none}.swapbar b{flex:1;font-size:15px}
+.hand .hcard.swappable .card{transform:translateY(-6px)}
+.handwrap.q2 .hcard.fresh.pwf::before{content:attr(data-tag);background:var(--pw);color:var(--pw-ink)}
+.t2-feed li.pwl{color:var(--pw-soft)!important;font-weight:800;display:flex;align-items:center;justify-content:center;gap:4px}
+.t2-feed li.pwl .bolt{width:14px;height:14px;color:var(--pw)}
+.t2-sub.pw{color:var(--pw-soft)}
+.t2-tag.pwglow{box-shadow:0 0 0 2px var(--pw),0 0 22px rgba(182,156,255,.65);animation:pwpulse 1.2s ease-out 2}
+@keyframes pwpulse{50%{box-shadow:0 0 0 3px var(--pw),0 0 34px rgba(182,156,255,.9)}}
+.qavw .pwu{position:absolute;right:-6px;bottom:-6px;width:16px;height:16px;border-radius:999px;background:var(--pw);color:var(--pw-ink);display:grid;place-items:center;border:2px solid var(--felt)}
+.qavw .pwu .bolt{width:9px;height:9px}
+.pickrow{display:flex;align-items:center;gap:12px;width:100%;min-height:64px;padding:8px 12px;border-radius:16px;background:rgba(245,239,227,.05);border:1px solid rgba(245,239,227,.1);color:inherit;font:inherit;text-align:left;box-sizing:border-box}
+.pickrow .t{flex:1;display:flex;flex-direction:column;gap:2px}.pickrow .t b{font-size:16px;display:flex;align-items:center;gap:6px}.pickrow .t b .bolt{width:15px;height:15px;color:var(--pw)}.pickrow .t span{font-size:13px;color:var(--muted)}
+.pickrow.off{opacity:.5}
+.actions .pwbtn{margin-left:4px}
+@media (max-height:700px){ .t2-acts .handlbl.has-pw{display:flex}.t2-acts .handlbl.has-pw>span{visibility:hidden} }
+@media (prefers-reduced-motion:reduce){ .t2-tag.pwglow{animation:none} }
+
+/* powers intro + nudge */
+.in-head{display:flex;justify-content:space-between;align-items:center;min-height:40px}
+.dots{display:flex;gap:6px}.dots i{width:8px;height:8px;border-radius:999px;background:rgba(245,239,227,.25)}.dots i.on{background:var(--pw);width:22px}
+.in-fan{position:relative;display:flex;justify-content:center;align-items:center;height:240px}
+.in-fan.small{height:190px}
+.in-glow{position:absolute;inset:0;background:radial-gradient(circle,rgba(182,156,255,.45),transparent 62%);filter:blur(4px)}
+.in-a{position:relative;transform:rotate(-8deg) translateX(30px)}.in-b{position:relative;z-index:2;transform:rotate(6deg) translateX(-30px)}
+.in-pill{position:absolute;top:6px;right:calc(50% - 110px);z-index:3}
+.in-pill2{position:absolute;bottom:14px;left:50%;transform:translateX(-50%);z-index:3}
+.in-h{font-size:28px;text-align:center;margin:0;line-height:1.1}
+.in-p{margin:0;text-align:center;color:var(--soft);font-size:15px;line-height:1.5}
+.in-list{display:flex;flex-direction:column;gap:8px}
+.in-row{display:flex;align-items:center;gap:12px;padding:10px 12px;border-radius:16px;background:rgba(245,239,227,.05)}
+.in-row.mine,.in-row.next{background:rgba(182,156,255,.12);border:1px solid rgba(182,156,255,.5)}
+.in-row .t{flex:1;display:flex;flex-direction:column;gap:2px}.in-row .t b{display:flex;align-items:center;gap:6px;font-size:15px}.in-row .t b .bolt{width:14px;height:14px;color:var(--pw)}.in-row .t span{font-size:13px;color:var(--muted)}
+.in-row .r{font-size:12px;font-weight:800;color:var(--muted);white-space:nowrap}.in-row.mine .r{color:#8fe0b5}.in-row.next .r{color:var(--pw-soft)}
+.in-demo{position:relative;height:170px;width:260px;align-self:center}
+.in-demo>span{position:absolute}.in-demo .d1{left:0;top:40px;transform:rotate(-8deg)}.in-demo .d2{left:56px;top:28px;opacity:.45}.in-demo .d3{left:112px;top:40px;transform:rotate(8deg)}
+.in-demo .d4{left:170px;top:2px;transform:rotate(14deg);border-radius:12px;box-shadow:0 0 0 3px var(--felt),0 0 0 6px var(--pw)}
+.in-demo .in-tag{position:absolute;top:-26px;left:-10px;padding:3px 9px;border-radius:999px;background:var(--pw);color:var(--pw-ink);font:800 11px var(--body);white-space:nowrap;transform:rotate(-14deg)}
+.in-demo .in-arrow{left:90px;top:-6px;display:flex;align-items:center;gap:4px;color:var(--pw-soft);font:800 13px var(--body)}
+.in-try{min-height:50px;border:1px solid rgba(182,156,255,.5);background:transparent;color:var(--pw-soft);gap:8px}
+.in-try svg{width:20px;height:20px}
+.in-go{min-height:54px}
+.pwbtn.mini{min-height:24px;padding:0 9px;font-size:12px;gap:4px;margin-right:6px;vertical-align:1px}
+.pwbtn.mini .bolt{width:11px;height:11px}
+.rewcard .sub{display:flex;align-items:center;flex-wrap:wrap;row-gap:4px}
+.fr-pw{display:inline-flex;align-items:center;gap:3px;color:var(--pw-soft)!important;font-weight:800}.fr-pw .bolt{width:10px;height:10px;color:var(--pw)}
+.pw-nudge{display:flex;flex-direction:column;gap:10px;padding:14px;border-radius:18px;background:rgba(182,156,255,.1);border:1px solid rgba(182,156,255,.45)}
+.pn-top{display:flex;align-items:center;gap:12px}.pn-top>span:last-child{display:flex;flex-direction:column;gap:2px}.pn-top b{font-size:15px}.pn-top span span{font-size:13px;color:var(--muted)}
+.pw-nudge .wa-btn{text-decoration:none;min-height:48px}
 </style>
 </head>
 <body>
@@ -1626,6 +1685,7 @@ html:not(.booted) #home,html:not(.booted) #tabbar{display:none}
     <h2 id="rulesTitle">House rules</h2>
     <button class="toggle" data-set="stack" aria-pressed="false"><span class="sw"></span><span><b>Stack +2 and +4</b><span class="d">Answer a +2 with a +2 or +4, or a +4 with a +4. The first player who can’t draws the total.</span></span></button>
     <button class="toggle" data-set="drawUntil" aria-pressed="false"><span class="sw"></span><span><b>Draw until you can play</b><span class="d">Keep drawing until a card fits, instead of drawing just one.</span></span></button>
+    <button class="toggle" data-set="powers" aria-pressed="true"><span class="sw"></span><span><b>Powers</b><span class="d">Players with a reward card back can use one power each game: Swap, Shield or Wild.</span></span></button>
     <button class="toggle" data-set="approve" aria-pressed="false"><span class="sw"></span><span><b>Ask me before people join</b><span class="d">Anyone with the link can ask. You let them in or say no.</span></span></button>
     <button class="btn light" data-close="rules">Done</button>
   </div>

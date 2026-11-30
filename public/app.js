@@ -147,6 +147,55 @@ const LV = Object.fromEntries(LEVELS.map((x) => [x.id, x]));
 const STAR_SVG = '<svg viewBox="0 0 24 24" fill="currentColor" aria-hidden="true"><path d="M12 2.5l2.9 6 6.6.9-4.8 4.6 1.2 6.5L12 17.4l-5.9 3.1 1.2-6.5L2.5 9.4l6.6-.9z"/></svg>';
 function badgeHTML(lvl, cls, off) { const l = LV[lvl]; if (!l) return ''; return `<span class="bdg ${cls || ''} ${off ? 'off' : ''}" style="background:${off ? '' : l.bg}" role="img" aria-label="${l.name} badge">${STAR_SVG}</span>`; }
 function miniBack(kind, w) { return `<span class="mback" style="--w:${w}px">${kind === 'classic' ? backHTML(w) : backHTML(w, '', kind)}</span>`; }
+// powers from card backs (see engine.js): one use per round, on your own turn; Shield only when cards stack on you
+const BOLT = '<svg class="bolt" width="16" height="16" viewBox="0 0 24 24" fill="currentColor" aria-hidden="true"><path d="M13.5 2 4 14h7l-1.5 8L20 10h-7z"/></svg>';
+const POWER_INFO = {
+  swap: { name: 'Swap', back: 'midnight', lvl: 'dealer', line: 'Trade one card in your hand for a fresh one from the deck.' },
+  shield: { name: 'Shield', back: 'sunset', lvl: 'boss', line: 'Cards stacked on you? Block them. You take none.' },
+  wild: { name: 'Wild', back: 'gold', lvl: 'legend', line: 'Add a Wild card to your hand.' },
+  double: { name: 'Double', back: 'holo', lvl: 'fame', line: 'Use two powers each game instead of one.' },
+};
+const POWERS_BY_LVL = { dealer: ['swap'], boss: ['swap', 'shield'], legend: ['swap', 'shield', 'wild'], fame: ['swap', 'shield', 'wild'] };
+let swapMode = false;
+function powerState() {
+  if (!G || G.status !== 'playing' || G.admin || !G.powers || !G.powers.me || (G.settings && G.settings.powers === false)) return null;
+  const p = G.powers.me, myTurn = G.order[G.turn] === G.me;
+  const can = (k) => myTurn && p.left > 0 && p.have.includes(k) && (k === 'shield' ? G.pending > 0 : !(G.pending > 0) && !G.drew);
+  return { p, myTurn, usable: p.have.filter(can) };
+}
+// the newest move, if it was someone using a power: { u, k }
+function lastPower() {
+  const lg = (G && G.log || []).slice(-1)[0];
+  const m = lg && lg.kind === 'power' && /^\{\{([^}]+)\}\} used (\w+)/.exec(lg.msg);
+  return m ? { u: m[1], k: m[2] } : null;
+}
+async function usePower(k) {
+  if (k === 'swap') { swapMode = true; render(); return; }
+  const r = await send('power', { kind: k }, true);
+  if (!r.ok) toast(r.error || 'Couldn’t use that power.');
+}
+function openPowerPick(usable) {
+  closeSheets();
+  const p = G.powers.me, card = $('#backSheetCard');
+  card.innerHTML = `<span class="grab" aria-hidden="true"></span>
+    <div><h2 id="bkT">Use a power</h2><p class="note" style="margin:4px 0 0">You can use <b style="color:var(--ink)">${p.left} more</b> this game.</p></div>
+    ${p.have.map((k) => { const i = POWER_INFO[k], ok = usable.includes(k); return `<button type="button" class="pickrow ${ok ? '' : 'off'}" data-pw="${k}" ${ok ? '' : 'aria-disabled="true"'}>${miniBack(i.back, 30)}<span class="t"><b>${BOLT}${i.name}</b><span>${k === 'shield' && !ok ? 'Shows up when cards are stacked on you' : i.line}</span></span></button>`; }).join('')}
+    <button class="linkbtn" data-close="backSheet" style="min-height:44px;color:var(--soft);align-self:center">Not now</button>`;
+  card.querySelectorAll('[data-pw]').forEach((b) => { b.onclick = () => { if (!usable.includes(b.dataset.pw)) return; $('#backSheet').hidden = true; usePower(b.dataset.pw); }; });
+  $('#backSheet').hidden = false;
+}
+// first time you have a power on your turn: a tip over the turn bar, pointing at the button
+let pwTipAt = 0;
+function powerTip() {
+  const ps = powerState();
+  if (pwTipAt && G && G.turnAt === pwTipAt && ps && ps.myTurn) { placeCoach(); return true; }
+  if (pwTipAt) { pwTipAt = 0; hideCoach(); }
+  if (!ps || !ps.myTurn || !ps.usable.length || load('lc-pw-tip') || isWide()) return false;
+  const i = POWER_INFO[ps.usable[0]]; store('lc-pw-tip', '1'); pwTipAt = G.turnAt;
+  $('#coachText').innerHTML = `<b>⚡ You have ${esc(i.name)}</b> ${esc(i.line)} Once this game.`;
+  $('#coach').hidden = false; $('#coach').classList.add('to-right'); $('#coach').classList.remove('no-arrow'); placeCoach();
+  return true;
+}
 const lvlOf = (u) => { const p = G && (G.players || []).find((x) => x.id === u); return p && p.lvl; };
 
 /* ---------- server calls ---------- */
@@ -1098,7 +1147,7 @@ async function loadRefs(force) {
   if (r.ok) myRefs = Object.assign(r, { at: Date.now() });
   return r.ok ? myRefs : null;
 }
-const nextLine = (f) => !f.next ? 'You’ve reached the top level.' : `${f.n === 0 ? 'Bring your first friend' : `<b>${f.next.n - f.n} more friend${f.next.n - f.n === 1 ? '' : 's'}</b>`} ${f.n === 0 ? 'to become a' : 'makes you'} ${f.next.name} and unlocks the ${BACK_NAMES[f.next.back]} card back.`;
+const nextLine = (f) => !f.next ? 'You’ve unlocked every card back and power.' : `${f.n === 0 ? 'Bring your first friend' : `<b>${f.next.n - f.n} more friend${f.next.n - f.n === 1 ? '' : 's'}</b>`} ${f.n === 0 ? 'to become a' : 'makes you'} ${f.next.name} and unlocks ${BACK_NAMES[f.next.back]} with <b style="color:var(--pw-soft)">⚡ ${POWER_INFO[LVL_POWER[f.next.id]].name}</b>.`;
 async function paintFriends() {
   const f = await loadRefs(); const box = $('#yFriends'); if (!box || !f) return;
   if (load('lc-rew-new')) { store('lc-rew-new', ''); paintFbDots(); }
@@ -1107,18 +1156,20 @@ async function paintFriends() {
   const pct = f.next ? Math.round((100 * f.n) / f.next.n) : 100;
   const shown = f.list.slice(0, 8);
   box.innerHTML = `<div class="fr-head"><h2 id="yfT">Friends you brought</h2><span class="fr-n">${f.n}</span></div>
-    <div class="fr-levels">${LEVELS.map((l) => `<div class="fr-lv ${f.n >= l.n && f.email ? '' : 'off'}">${badgeHTML(l.id, 'lg', !(f.n >= l.n && f.email))}<b>${l.name}</b><span>${l.n} friend${l.n === 1 ? '' : 's'}${f.n >= l.n ? ' · done' : ''}</span></div>`).join('')}</div>
+    <div class="fr-levels">${LEVELS.map((l) => `<div class="fr-lv ${f.n >= l.n && f.email ? '' : 'off'}">${badgeHTML(l.id, 'lg', !(f.n >= l.n && f.email))}<b>${l.name}</b><span class="fr-pw">${BOLT}${POWER_INFO[LVL_POWER[l.id]].name}</span><span>${l.n} friend${l.n === 1 ? '' : 's'}</span></div>`).join('')}</div>
     ${f.email ? `<div class="fr-prog"><div class="bar" role="progressbar" aria-valuemin="0" aria-valuemax="100" aria-valuenow="${pct}" aria-label="Progress to the next level"><i style="width:${pct}%"></i></div><p>${nextLine(f)}</p></div>`
       : `<div class="fr-noemail"><p>Friend rewards need an email on your account, so they can’t be lost.${f.n ? ` You’ve already brought ${f.n}.` : ''}</p><button class="btn gold sm" id="frEmail">Add email</button></div>`}
     ${shown.length ? `<ul class="fr-list">${shown.map((x) => `<li>${avatarFor(x.name.toLowerCase(), x.name, { size: 'sm' })}<span class="t"><b>${esc(x.name)}</b><span>Joined ${daysAgo(x.joined)}${x.games ? ` · ${x.games} game${x.games === 1 ? '' : 's'}` : ' · no game finished yet'}</span></span>${x.counted ? '<span class="fr-ok">Counts ✓</span>' : '<span class="fr-wait">After 1 game</span>'}</li>`).join('')}</ul>${f.list.length > shown.length ? `<p class="note" style="margin:0">and ${f.list.length - shown.length} more</p>` : ''}`
       : '<p class="note" style="margin:0">Share your table link. When a friend makes an account through it and finishes a game, they count for you.</p>'}
-    <button class="btn wa-btn block" id="frInvite">${WA_IC}Invite a friend</button>`;
+    <button class="btn wa-btn block" id="frInvite">${WA_IC}Invite a friend</button>
+    <button class="linkbtn" id="frHow" style="align-self:center;min-height:44px;color:var(--pw-soft)">How powers work</button>`;
   const lv = f.level && f.email ? f.level : null;
   $('#yBadge').innerHTML = lv ? badgeHTML(lv.id) : '';
   if (lv) $('#yHow').textContent = `${lv.name} · brought ${f.n} friend${f.n === 1 ? '' : 's'}`;
   $('#yBackName').textContent = `${BACK_NAMES[f.back]} · shows on the deck at your tables`;
   $('#yBackMini').innerHTML = miniBack(f.back, 28);
   const fe = $('#frEmail'); if (fe) fe.onclick = () => openKeep('rewards');
+  $('#frHow').onclick = () => showIntro(true);
   $('#frInvite').onclick = () => { track('rewards_invite_tapped', {}); needSignIn(async () => { if (await createTable('rewards')) openInviteSheet(); }); };
 }
 async function openBacks() {
@@ -1159,19 +1210,69 @@ async function paintRewHome() {
   if (!me) { box.innerHTML = ''; return; }
   const f = await loadRefs(); if (!f || view !== 'home') return;
   const isNew = !load('lc-rew-seen'), prev = LEVELS.filter((x) => f.n >= x.n).pop(), base = prev ? prev.n : 0;
-  let art, title, sub, pct = 0, dim = false;
-  if (!f.email) { art = 'midnight'; dim = true; title = 'Bring friends, earn card backs'; sub = f.n ? `You’ve brought ${f.n}. Add your email to collect your rewards.` : 'Add your email to start earning.'; }
-  else if (!f.next) { art = f.back; title = `${esc(f.level.name)} · ${f.n} friends`; sub = 'You’ve unlocked every card back.'; pct = 100; }
-  else if (!f.n) { art = f.next.back; title = `Bring a friend, unlock ${BACK_NAMES[f.next.back]}`; sub = `They count once they finish a game · 0 / ${f.next.n}`; }
-  else { const left = f.next.n - f.n; art = f.next.back; title = `${esc(f.level ? f.level.name : 'Friends')} · ${f.n} friend${f.n === 1 ? '' : 's'}`; sub = `${left} more unlock${left === 1 ? 's' : ''} ${BACK_NAMES[f.next.back]} · ${f.n} / ${f.next.n}`; pct = Math.round((100 * f.n) / f.next.n); }
-  box.innerHTML = `<button type="button" class="rewcard ${dim ? 'dim' : ''}" id="rewCard" aria-label="Friend rewards: ${esc(title.replace(/<[^>]+>/g, ''))}. ${esc(sub)}">
+  let art, title, sub, pct = 0, dim = false, chip = '';
+  const pill = (t) => `<span class="pwbtn mini">${BOLT}${t}</span>`;
+  const nextPw = f.next ? POWER_INFO[LVL_POWER[f.next.id]].name : '';
+  const mine = f.email && f.level ? POWERS_BY_LVL[f.level.id].map((k) => POWER_INFO[k].name) : [];
+  if (!f.email) { art = 'midnight'; dim = true; title = 'Bring friends, earn powers'; sub = f.n ? `You’ve brought ${f.n}. Add your email to collect your rewards.` : 'Add your email to start earning.'; }
+  else if (!f.next) { art = f.back; title = `${esc(f.level.name)} · ${f.n} friends`; chip = pill('Double ready'); sub = 'Every power unlocked.'; pct = 100; }
+  else if (!f.n) { art = 'midnight'; title = `Bring a friend, unlock ${pill('Swap')}`; sub = `Trade a card you don’t want, once a game · 0 / ${f.next.n}`; }
+  else { const left = f.next.n - f.n; art = f.back; title = `${esc(f.level ? f.level.name : 'Friends')} · ${f.n} friend${f.n === 1 ? '' : 's'}`; chip = pill(`${mine[mine.length - 1]} ready`); sub = `${left} more unlock${left === 1 ? 's' : ''} ${nextPw}`; pct = Math.round((100 * f.n) / f.next.n); }
+  box.innerHTML = `<button type="button" class="rewcard ${dim ? 'dim' : ''}" id="rewCard" aria-label="Friend rewards: ${esc(title.replace(/<[^>]+>/g, ''))}. ${esc(chip.replace(/<[^>]+>/g, ''))} ${esc(sub)}">
     ${miniBack(art, 40)}<span class="t"><span class="top"><b>${title}</b>${f.email && f.level ? badgeHTML(f.level.id) : ''}${isNew ? '<span class="newpill">New</span>' : ''}</span>
-    <span class="sub">${sub}</span>${f.email ? `<span class="bar" aria-hidden="true"><i style="width:${pct}%"></i></span>` : ''}</span><span class="rw-chev" aria-hidden="true">›</span></button>`;
+    <span class="sub">${chip}${sub}</span>${f.email ? `<span class="bar" aria-hidden="true"><i style="width:${pct}%"></i></span>` : ''}</span><span class="rw-chev" aria-hidden="true">›</span></button>`;
   $('#rewCard').onclick = () => {
     store('lc-rew-seen', '1'); track('rewards_card_tapped', { friends: f.n, email: f.email });
     if (!f.email) { const k = $('#keep_home'); if (k) { k.scrollIntoView({ block: 'center', behavior: reducedMotion() ? 'auto' : 'smooth' }); const i = k.querySelector('.k-email,.k-code,.k-send'); if (i) setTimeout(() => i.focus(), 300); } else openKeep('rewards'); return; }
     showHome('you'); setTimeout(() => { const y = $('#yFriends'); if (y) y.scrollIntoView({ block: 'start', behavior: reducedMotion() ? 'auto' : 'smooth' }); }, 80);
   };
+}
+/* ---------- powers intro: once, the next time you open the app; again from You ----------
+   1. card backs got powers  2. the four powers  3a. you have one (try it)  3b. one friend away (invite) */
+const LVL_POWER = { dealer: 'swap', boss: 'shield', legend: 'wild', fame: 'double' };
+async function showIntro(again) {
+  store('lc-pw-intro', '1');
+  const f = await loadRefs(); if (!f) return;
+  track('powers_intro_shown', { again: !!again, has_power: !!(f.email && f.level) });
+  const card = $('#backSheetCard'), have = f.email && f.level ? POWERS_BY_LVL[f.level.id] : [];
+  const dots = (i) => `<span class="dots" aria-label="Step ${i + 1} of 3">${[0, 1, 2].map((k) => `<i class="${k === i ? 'on' : ''}"></i>`).join('')}</span>`;
+  const head = (i, skip) => `<div class="in-head">${dots(i)}${skip ? '<button class="linkbtn" data-close="backSheet" style="color:var(--muted);min-height:40px">Skip</button>' : ''}</div>`;
+  const step = (i) => {
+    if (i === 0) card.innerHTML = `${head(0, true)}
+      <div class="in-fan"><span class="in-glow" aria-hidden="true"></span><span class="in-a">${miniBack('midnight', 108)}</span><span class="in-b">${miniBack('sunset', 118)}</span><span class="pwbtn in-pill">${BOLT}Power</span></div>
+      <h2 id="bkT" class="in-h">Card backs just got powers</h2><p class="in-p">Bring friends, unlock a back, and use its power in your games.</p>
+      <button class="btn gold block in-go" data-step="1">Show me</button>`;
+    if (i === 1) card.innerHTML = `${head(1, true)}<h2 id="bkT" class="in-h" style="text-align:left">${have.length ? 'Your powers' : 'Four powers to unlock'}</h2>
+      <div class="in-list">${LEVELS.map((l) => { const k = LVL_POWER[l.id], info = POWER_INFO[k], mine = f.email && f.n >= l.n, next = !mine && f.next && f.next.id === l.id; return `<div class="in-row ${mine ? 'mine' : next ? 'next' : ''}">${miniBack(l.back, 30)}<span class="t"><b>${BOLT}${info.name}</b><span>${info.line}</span></span><span class="r">${mine ? 'Yours ✓' : `${l.n} friend${l.n === 1 ? '' : 's'}`}</span></div>`; }).join('')}</div>
+      <p class="note" style="margin:0">A friend counts once they finish a game with you. One power each game, and everyone sees it.</p>
+      <button class="btn gold block in-go" data-step="2">Next</button>`;
+    if (i === 2) {
+      if (have.length) {
+        const k = have[have.length - 1] === 'wild' ? 'wild' : have[0], info = POWER_INFO[k];
+        card.innerHTML = `${head(2)}
+          <div class="in-demo" aria-hidden="true"><span class="in-arrow">${BOLT}${info.name}</span><span class="d1">${cardHTML('y1', { w: 56 })}</span><span class="d2">${cardHTML('r2', { w: 56 })}</span><span class="d3">${cardHTML('g7', { w: 56 })}</span><span class="d4">${cardHTML('wW', { w: 52 })}<span class="in-tag">${k === 'wild' ? 'From your power' : 'Swapped in'}</span></span></div>
+          <h2 id="bkT" class="in-h">You have ${esc(have.map((x) => POWER_INFO[x].name).join(have.length > 2 ? ', ' : ' and ').replace(/, ([^,]*)$/, ' and $1'))}</h2>
+          <p class="in-p">On your turn, tap <b style="color:var(--pw-soft)">⚡ ${info.name}</b> above your hand. ${esc(info.line)} Then play as normal.${f.level.id === 'fame' ? ' With Double you get two a game.' : ' Once each game.'}</p>
+          <button class="btn block in-try" id="inTry">${ICON_BOT}Try it in practice first</button>
+          <button class="btn gold block" data-close="backSheet">Let’s play</button>`;
+      } else if (!f.email) {
+        card.innerHTML = `${head(2)}<div class="in-fan small"><span class="in-glow" aria-hidden="true"></span><span>${miniBack('midnight', 100)}</span><span class="pwbtn in-pill2">${BOLT}Swap</span></div>
+          <h2 id="bkT" class="in-h">Add your email to start</h2><p class="in-p">Powers and card backs need an email on your account, so they can’t be lost. Then bring one friend for Swap.</p>
+          <button class="btn gold block" id="inEmail">Add email</button><button class="linkbtn" data-close="backSheet" style="min-height:44px;color:var(--soft);align-self:center">Maybe later</button>`;
+      } else {
+        const left = f.next ? f.next.n - f.n : 1;
+        card.innerHTML = `${head(2)}<div class="in-fan small"><span class="in-glow" aria-hidden="true"></span><span>${miniBack('midnight', 100)}</span><span class="pwbtn in-pill2">${BOLT}Swap</span></div>
+          <h2 id="bkT" class="in-h">${left === 1 ? 'One friend away from Swap' : `${left} friends away from Swap`}</h2><p class="in-p">Send your link. When a friend joins and finishes a game, Midnight and Swap are yours.</p>
+          <button class="btn wa-btn block" id="inInvite">${WA_IC}Invite a friend</button><button class="linkbtn" data-close="backSheet" style="min-height:44px;color:var(--soft);align-self:center">Maybe later</button>`;
+      }
+    }
+    card.querySelectorAll('[data-step]').forEach((b) => { b.onclick = () => step(+b.dataset.step); });
+    const tr = $('#inTry'); if (tr) tr.onclick = () => { $('#backSheet').hidden = true; track('powers_try_practice', { from: 'intro' }); openPracticeSetup(); };
+    const ie = $('#inEmail'); if (ie) ie.onclick = () => openKeep('powers');
+    const ii = $('#inInvite'); if (ii) ii.onclick = () => { $('#backSheet').hidden = true; track('rewards_invite_tapped', { from: 'intro' }); needSignIn(async () => { if (await createTable('powers')) openInviteSheet(); }); };
+    if (!reducedMotion()) card.querySelectorAll('.in-a,.in-b,.in-pill,.d4').forEach((el, k) => el.animate([{ opacity: 0, transform: 'translateY(24px) scale(.9)' }, { opacity: 1, transform: '' }], { duration: 420, delay: 80 + k * 110, easing: 'cubic-bezier(.2,.8,.2,1.2)', fill: 'backwards' }));
+  };
+  closeSheets(); step(0); $('#backSheet').hidden = false;
 }
 // someone you brought finished their first game. A new level gets its own moment, but never mid-turn.
 let rewardQueue = [];
@@ -1195,14 +1296,15 @@ function maybeShowReward() {
       <h2 id="bkT">You’re a ${esc(l.name)}</h2>
       <p class="note" style="margin:0;font-size:15px">You’ve brought ${x.n} friend${x.n === 1 ? '' : 's'} to Last Card.</p>
       <div class="rw-backs">${miniBack(prevBack, 50)}<span aria-hidden="true">→</span>${miniBack(l.back, 70)}</div>
-      <p class="note" style="margin:0">New card back: <b style="color:var(--ink)">${BACK_NAMES[l.back]}</b></p>
-      ${hasEmail ? `<button class="btn gold block" id="rwUse" style="min-height:54px">Use ${BACK_NAMES[l.back]}</button><button class="linkbtn" data-close="backSheet" style="min-height:44px;color:var(--soft)">Keep ${BACK_NAMES[prevBack]} for now</button>`
+      <p class="note" style="margin:0;font-size:15px"><b style="color:var(--pw-soft)">${BOLT.replace('class="bolt"', 'class="bolt" style="vertical-align:-3px"')} New power: ${POWER_INFO[LVL_POWER[l.id]].name}.</b> ${esc(POWER_INFO[LVL_POWER[l.id]].line)}</p>
+      ${hasEmail ? `<button class="btn gold block" id="rwUse" style="min-height:54px">Use ${BACK_NAMES[l.back]}</button>${l.id !== 'fame' ? `<button class="btn block in-try" id="rwTry">${ICON_BOT}Try ${POWER_INFO[LVL_POWER[l.id]].name} in practice</button>` : ''}<button class="linkbtn" data-close="backSheet" style="min-height:44px;color:var(--soft)">Keep ${BACK_NAMES[prevBack]} for now</button>${l.id !== 'dealer' ? '<p class="note" style="margin:0">You keep your other powers. One power each game.</p>' : ''}`
         : `<button class="btn gold block" id="rwEmail" style="min-height:54px">${me && me.pending ? 'Confirm your email to collect it' : 'Add email to collect it'}</button><p class="note" style="margin:0">Rewards need an email on your account, so they can’t be lost.</p>`}
       ${nxt ? `<p class="note" style="margin:0">${nxt.n - x.n} more friend${nxt.n - x.n === 1 ? '' : 's'} to ${esc(nxt.name)}</p>` : ''}
     </div>`;
   $('#backSheet').hidden = false;
   if (!reducedMotion()) card.querySelectorAll('.rw-conf i').forEach((i, k) => i.animate([{ transform: i.style.transform + ' translateY(-30px)', opacity: 0 }, { transform: i.style.transform, opacity: 1 }], { duration: 600 + k * 60, easing: 'ease-out' }));
   const u = $('#rwUse'); if (u) u.onclick = async () => { const r = await withBusy(u, 'Saving…', () => send('setBack', { back: l.back }, true)); if (r.ok) { $('#backSheet').hidden = true; myRefs = null; toast(`${BACK_NAMES[l.back]} is your card back`); } };
+  const tr = $('#rwTry'); if (tr) tr.onclick = () => { $('#backSheet').hidden = true; myRefs = null; track('powers_try_practice', { from: 'unlock' }); loadRefs().then(() => openPracticeSetup()); };
   const e = $('#rwEmail'); if (e) e.onclick = () => {
     // the code box is already on screen after a round (or on Home): go there instead of a new sheet
     const box = $('#keep_over') || $('#keep_home');
@@ -1703,7 +1805,8 @@ function render() {
   $('#gSub').innerHTML = esc(G.status === 'lobby' ? 'Lobby · ' + (isHost() ? 'you’re the host' : 'hosted by ' + hn) : G.status === 'over' ? 'Round ' + (G.round || 1) + ' is over' : 'Round ' + (G.round || 1) + ' · ' + (st.stack ? 'Stacking on' : 'No stacking') + (st.drawUntil ? ' · Draw until you can play' : '')) + (G.status === 'playing' ? ' <span class="info" aria-hidden="true">i</span>' : '');
   if (G.status === 'lobby') renderLobby(); else renderTable();
   if (!$('#menu').hidden) renderMenu();
-  $$('#rules [data-set]').forEach((b) => b.setAttribute('aria-pressed', String(!!st[b.dataset.set])));
+  powerTip();
+  $$('#rules [data-set]').forEach((b) => b.setAttribute('aria-pressed', String(b.dataset.set === 'powers' ? st.powers !== false : !!st[b.dataset.set])));
 }
 
 /* ---------- lobby ---------- */
@@ -1723,7 +1826,7 @@ const WA_IC = '<svg width="20" height="20" viewBox="0 0 24 24" fill="none" strok
 const COPY_IC = '<svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="9" y="9" width="12" height="12" rx="2"/><path d="M5 15H4a1 1 0 0 1-1-1V4a1 1 0 0 1 1-1h10a1 1 0 0 1 1 1v1"/></svg>';
 function renderLobby() {
   const ps = G.players, st = G.settings || {}, host = isHost(), alone = ps.length < 2;
-  const ruleText = `House rules: ${st.stack ? 'stacking +2/+4' : 'no stacking'} · ${st.drawUntil ? 'draw until you can play' : 'draw one card'}`;
+  const ruleText = `House rules: ${st.stack ? 'stacking +2/+4' : 'no stacking'} · ${st.drawUntil ? 'draw until you can play' : 'draw one card'}${st.powers === false ? ' · powers off' : ''}`;
   const link = inviteLink(), short = link.replace(/^https?:\/\//, '');
   const codeB = `<b class="lb-code">${esc(G.code)}</b>`;
   const rows = `<ul class="plist">${ps.map((p) => `<li>${av(p.id, '', true)}<span class="nm">${p.id === G.me ? 'You' : esc(p.name)}${p.lvl ? ' ' + badgeHTML(p.lvl) : ''}</span><span class="tag">${p.id === G.host ? 'Host' : p.online ? (p.signedIn ? 'Ready' : 'Not signed in') : 'Away'}</span></li>`).join('')}</ul>${arrivalsHTML()}`;
@@ -1806,6 +1909,7 @@ let keepLater = false, keepInfo = null, keepAskedOpen = false, keepRoundAsked = 
 function needsKeep() { return !!me && (me.protect === 'none' || (emailOn && me.protect === 'pin')); }
 // ask once when the app opens (not mid-game); then after every finished round until they add one
 function maybeAskOnOpen() {
+  if (me && !load('lc-pw-intro') && view === 'home' && !curCode && !keepAskedOpen) { keepAskedOpen = true; setTimeout(() => { if (view === 'home' && !$$('.sheet:not([hidden])').length) showIntro(); }, 1200); return; }
   if (keepAskedOpen || !needsKeep() || !emailOn || view !== 'home' || curCode) return;
   let a = { n: 0, at: 0 }; try { a = JSON.parse(load('lc-keep-asks') || '{"n":0,"at":0}'); } catch (e) {}
   const gap = a.n < 3 ? 20 * 3600e3 : 7 * 864e5;
@@ -1957,6 +2061,7 @@ function openKeep(from, preset, startStep) {
 
 function wireOver() {
   wireKeepCard('over');
+  const pn = $('#pwNudgeWa'); if (pn) pn.onclick = () => track('invite_shared', { method: 'whatsapp', from: 'powers_nudge' });
   if (rewardQueue.length) setTimeout(maybeShowReward, 1500);
   const ob = $('#overBoard'); if (ob) ob.onclick = () => showBoard('game');
   const oc = $('#overChat'); if (oc) oc.onclick = openChat;
@@ -2084,8 +2189,9 @@ function seatsHTML() {
   const revTag = playing && n > 2 && revMark && revMark.round === G.round && revMark.turnAt === G.turnAt;
   // you sit at the end of the row: everyone else in the order they play after you, then you
   const row = mi >= 0 ? others.concat(G.me) : others;
+  const lp = lastPower();
   const tags = row.map((u) => {
-    const isCur = playing && u === curU, c = count(u), off = !isOnline(u), me = u === G.me;
+    const isCur = playing && u === curU, c = count(u), off = !isOnline(u), me = u === G.me, glow = lp && lp.u === u && !me;
     let sub = c === 1 ? 'Last card!' : c + ' cards', cls = c === 1 ? 'warn' : '';
     if (me) { if (isCur) { sub = 'Your turn'; cls = 'now'; } }
     else if (isCur) {
@@ -2095,8 +2201,10 @@ function seatsHTML() {
       cls = off ? 'warn' : 'now';
     } else if (off && !G.practice) { sub = 'offline'; cls = 'warn'; }
     else if (playing && u === nextU) { sub = 'next'; cls = c === 1 ? 'warn' : ''; }
+    if (glow) { sub = '⚡ ' + lp.k; cls = 'pw'; }
     const aria = `${me ? 'You' : esc(nameOf(u))}, ${c} card${c === 1 ? '' : 's'}${isCur ? ', playing now' : ''}${off && !me ? ', offline' : ''}`;
-    return `<li class="t2-tag ${isCur ? 'cur' : ''} ${off && !me ? 'off' : ''} ${me ? 'me' : ''}" data-u="${esc(u)}" aria-label="${aria}"${isCur ? ' aria-current="true"' : ''}><span class="qavw">${av(u, '', false)}<span class="qct ${c === 1 ? 'one' : ''}" aria-hidden="true">${c}</span>${lvlOf(u) ? badgeHTML(lvlOf(u), 'onav') : ''}</span><span class="t2-who"><b>${me ? 'You' : esc(nameOf(u))}</b><span class="t2-sub ${cls}" aria-hidden="true">${sub}</span></span></li>`;
+    const usedPw = G.powers && G.powers.used && G.powers.used[u];
+    return `<li class="t2-tag ${isCur ? 'cur' : ''} ${off && !me ? 'off' : ''} ${me ? 'me' : ''} ${glow ? 'pwglow' : ''}" data-u="${esc(u)}" aria-label="${aria}${usedPw ? ', used ' + usedPw.map((k) => POWER_INFO[k] ? POWER_INFO[k].name : k).join(' and ') : ''}"${isCur ? ' aria-current="true"' : ''}><span class="qavw">${av(u, '', false)}<span class="qct ${c === 1 ? 'one' : ''}" aria-hidden="true">${c}</span>${lvlOf(u) ? badgeHTML(lvlOf(u), 'onav') : ''}${usedPw ? `<span class="pwu" aria-hidden="true">${BOLT}</span>` : ''}</span><span class="t2-who"><b>${me ? 'You' : esc(nameOf(u))}</b><span class="t2-sub ${cls}" aria-hidden="true">${sub}</span></span></li>`;
   }).join('');
   const cols = row.length === 4 ? 'c4' : row.length === 2 ? 'c2' : '';
   return `<section class="t2-seats ${row.length > 6 ? 'many' : ''}" aria-label="Seats, in play order">
@@ -2114,7 +2222,11 @@ function turnBoxText(myTurn, seated) {
   const R = { discard: [G.top], color: G.color, pending: G.pending };
   if (G.status === 'over') return { title: G.winner === G.me ? 'You win!' : nameOf(G.winner) + ' wins!', hint: '' };
   if (myTurn) {
-    if (G.pending > 0) return { title: '+' + G.pending + ' stacked on you', hint: `Play a ${cv(G.top) === 'D' ? '+2 or +4' : '+4'} to pass it on, or take ${G.pending} from the deck.`, urgent: true };
+    const ps = powerState(), lp = lastPower();
+    if (swapMode) return { title: 'Pick a card to swap', hint: 'It goes back in the deck. You get the top card. Then play as normal.' };
+    if (G.fresh && G.fresh.uid === G.me) return G.fresh.kind === 'wild' ? { title: 'A Wild for you', hint: 'Play it now, or keep it for later.' } : { title: 'You got ' + (cv(G.fresh.card) === 'W' ? 'a Wild' : cardName(G.fresh.card)), hint: 'Nice swap. Now play a card or draw.' };
+    if (lp && lp.u === G.me && lp.k === 'Shield' && !(G.pending > 0)) return { title: 'Blocked!', hint: 'Now play as normal: match the colour or number.' };
+    if (G.pending > 0) return { title: '+' + G.pending + ' stacked on you', hint: ps && ps.usable.includes('shield') ? `Play a ${cv(G.top) === 'D' ? '+2' : '+4'}, take ${G.pending}, or block it with Shield. Then play as normal.` : `Play a ${cv(G.top) === 'D' ? '+2 or +4' : '+4'} to pass it on, or take ${G.pending} from the deck.`, urgent: true };
     if (G.drew) {
       const ok = hand.length && canPlay(hand[hand.length - 1], R);
       return ok ? { title: 'Play it or keep it', hint: 'Only the card you just drew can go now.' } : { title: 'No match', hint: 'The card you drew doesn’t match. Keep it to end your turn.' };
@@ -2132,7 +2244,7 @@ function turnBoxText(myTurn, seated) {
   let hint = G.pending > 0 ? `${nameOf(curU)} must stack or take ${G.pending}.` : G.practice ? `${nameOf(curU)} is thinking…` : `${nameOf(curU)} is playing.`;
   if (!G.practice && !isOnline(curU)) hint = G.skipAt ? `${nameOf(curU)}’s signal dropped. We’ll hold the turn, then skip them.` : `${nameOf(curU)} seems to be offline.`;
   else if (seated && hand.length === 1) hint = 'One card to go. Play it on your turn to win.';
-  else { const one = G.order.find((u) => u !== curU && u !== G.me && count(u) === 1); if (one) hint += ` ${nameOf(one)} has one card left.`; }
+  else { const lp = lastPower(); if (lp && lp.u === curU) hint = `${nameOf(curU)} is playing. They just used ${lp.k}.`; else { const one = G.order.find((u) => u !== curU && u !== G.me && count(u) === 1); if (one) hint += ` ${nameOf(one)} has one card left.`; } }
   return { title, hint };
 }
 // what can go on the pile right now: "Blue or 4", "Blue to match" after a Wild, "+2 or +4 only" during a stack
@@ -2145,7 +2257,7 @@ function matchHint() {
 }
 // the last few moves, newest last and brightest
 function feedLines(k) {
-  return (G.log || []).slice(-k).map((lg) => fmt(lg.msg.replace(/^(\{\{[^}]+\}\}) draws (\d+)$/, '$1 took $2'))
+  return (G.log || []).slice(-k).map((lg) => (lg.kind === 'power' ? '\u26A1 ' : '') + fmt(lg.msg.replace(/^(\{\{[^}]+\}\}) draws (\d+)$/, '$1 took $2'))
     .replace(/ · play now goes (anti)?clockwise/, ' · order reversed')
     .replace(/ without a Last card call · \+2 cards$/, ' · +2 cards'));
 }
@@ -2178,7 +2290,7 @@ function renderPhoneTable({ prevScroll, seated, hand, myTurn, R }) {
           <span class="matchchip ${G.pending > 0 ? 'hot' : ''}" style="--cur:${G.pending > 0 ? '#ff8a3d' : CVAR[G.color] || 'transparent'}"><i></i>${esc(matchHint())}</span>
         </div>
       </div>`}
-      ${over ? `<div class="discard wincard">${top ? cardHTML(top, { w: 74 }) : ''}</div><p class="t2-wonline">${esc(winLine())}</p>` : `<ul class="t2-feed ${fresh ? 'new' : ''}" aria-label="Last moves" aria-live="polite">${feed.map((t) => `<li>${esc(t)}</li>`).join('')}</ul>`}
+      ${over ? `<div class="discard wincard">${top ? cardHTML(top, { w: 74 }) : ''}</div><p class="t2-wonline">${esc(winLine())}</p>` : `<ul class="t2-feed ${fresh ? 'new' : ''}" aria-label="Last moves" aria-live="polite">${feed.map((t) => t.startsWith('\u26A1 ') ? `<li class="pwl">${BOLT}<span class="sr">Power: </span>${esc(t.slice(2))}</li>` : `<li>${esc(t)}</li>`).join('')}</ul>`}
     </div>
     ${playing && tb.title ? `<div class="t2-turn ${myTurn ? 'mine' : ''} ${tb.urgent ? 'urgent' : ''}" id="turnBox" role="${tb.urgent ? 'alert' : 'status'}">
       <span class="t2-tx"><b class="t2-title">${esc(tb.title)}</b>${tb.hint ? `<span class="t2-hint">${esc(tb.hint)}</span>` : ''}</span>
@@ -2424,21 +2536,26 @@ function ringHTML(myTurn) {
 function renderHand(hand, myTurn, prevScroll, R) {
   const el = $('#hand');
   let idx = hand.map((c, i) => i).sort((a, b) => CORD.indexOf(cc(hand[a])) - CORD.indexOf(cc(hand[b])) || VORD.indexOf(cv(hand[a])) - VORD.indexOf(cv(hand[b])));
+  const pwFresh = myTurn && G.fresh && G.fresh.uid === G.me && !swapMode;
   if (myTurn && G.drew) { const li = hand.length - 1; idx.splice(idx.indexOf(li), 1); idx.unshift(li); }
-  else if (myTurn && G.status === 'playing') {
+  else if (myTurn && G.status === 'playing' && !swapMode) {
     const ok = idx.filter((i) => canPlay(hand[i], R));
     idx = ok.concat(idx.filter((i) => !ok.includes(i)));
+    if (pwFresh) { const li = hand.length - 1; idx.splice(idx.indexOf(li), 1); idx.unshift(li); }
   }
   handOrder = idx;
   const wide = isWide(), w = wide ? (window.innerHeight < 820 ? 74 : 88) : window.innerWidth < 370 || window.innerHeight < 760 ? 66 : window.innerHeight >= 800 ? 80 : 74;
   if (pendingPlay && pendingPlay.v !== G.v) pendingPlay = null;
   el.innerHTML = idx.map((i, k) => {
     const c = hand[i]; let cls = '';
-    const ok = myTurn && G.status === 'playing' && (!G.drew || i === hand.length - 1) && canPlay(c, R);
-    if (myTurn && G.status === 'playing') cls = ok ? 'ok' : 'no';
+    const ok = myTurn && G.status === 'playing' && !swapMode && (!G.drew || i === hand.length - 1) && canPlay(c, R);
+    if (myTurn && G.status === 'playing' && !swapMode) cls = ok ? 'ok' : 'no';
+    if (swapMode) cls = 'swappable';
     if (myTurn && G.drew && i === hand.length - 1) cls += ' fresh';
+    let tag = '';
+    if (pwFresh && i === hand.length - 1) { cls += ' fresh pwf'; tag = ` data-tag="${G.fresh.kind === 'wild' ? 'From your power' : 'Swapped in'}"`; }
     if (pendingPlay && pendingPlay.i === i) cls += ' sending';
-    return `<div class="hcard ${cls}">${cardHTML(c, { w, tag: 'button', attrs: `data-i="${i}"`, aria: cardName(c) + (ok ? ', playable' : '') + (wide && k < 9 ? `, key ${k + 1}` : '') })}${k < 9 ? `<kbd>${k + 1}</kbd>` : ''}</div>`;
+    return `<div class="hcard ${cls}"${tag}>${cardHTML(c, { w, tag: 'button', attrs: `data-i="${i}"`, aria: cardName(c) + (ok ? ', playable' : '') + (wide && k < 9 ? `, key ${k + 1}` : '') })}${k < 9 ? `<kbd>${k + 1}</kbd>` : ''}</div>`;
   }).join('');
   {
     const gap = wide ? 10 : 6, avail = el.clientWidth - (wide ? 40 : 32), n = idx.length;
@@ -2466,7 +2583,11 @@ function renderHand(hand, myTurn, prevScroll, R) {
   el.onscroll = updateHandEdges; updateHandEdges();
   $('#scrL').onclick = () => { el.scrollLeft -= el.clientWidth * 0.7; };
   $('#scrR').onclick = () => { el.scrollLeft += el.clientWidth * 0.7; };
-  el.onclick = (e) => { const b = e.target.closest('.card'); if (b) tryPlay(+b.dataset.i, b); };
+  el.onclick = async (e) => {
+    const b = e.target.closest('.card'); if (!b) return;
+    if (swapMode) { swapMode = false; const r = await send('power', { kind: 'swap', i: +b.dataset.i }, true); if (!r.ok) { toast(r.error || 'Couldn’t swap that card.'); render(); } return; }
+    tryPlay(+b.dataset.i, b);
+  };
 }
 function tryPlay(i, el) {
   if (!G || G.status !== 'playing') return;
@@ -2520,9 +2641,14 @@ function renderActions() {
   if (G.unsafe === meId) b.push('<button class="btn call" data-a="late">Say Last card!</button>');
   if (seated && G.unsafe && G.unsafe !== meId) b.push(`<button class="btn catch" data-a="catch">Catch ${esc(nameOf(G.unsafe))} · +2</button>`);
   if (seated && !myTurn && turnLeft() === 0) b.push(`<button class="btn sm" data-a="skip">Skip ${esc(nameOf(G.order[G.turn]))}</button>`);
+  const ps = powerState();
+  if (ps && ps.myTurn) ps.usable.forEach((k) => b.push(`<button class="pwbtn" data-a="pw" data-k="${k}">${BOLT}${k === 'shield' ? 'Shield · take none' : POWER_INFO[k].name}</button>`));
+  if (swapMode) { b.length = 0; b.push(`<span class="swapbar">${BOLT}<b>Tap a card to swap it</b><button class="btn sm" data-a="swapcancel">Cancel</button></span>`); }
   el.innerHTML = b.join('');
   el.onclick = (e) => {
     const t = e.target.closest('button'); if (!t) return; const a = t.dataset.a;
+    if (a === 'pw') { usePower(t.dataset.k); return; }
+    if (a === 'swapcancel') { swapMode = false; render(); return; }
     if (a === 'arm') toggleCall();
     else if (a === 'late') send('lateCall');
     else send(a);
@@ -2536,14 +2662,30 @@ function phoneActions(el, myTurn, hand, seated) {
   if (seated && G.unsafe && G.unsafe !== G.me) extra.push(`<button class="btn catch" data-a="catch">Catch ${esc(nameOf(G.unsafe))} · +2</button>`);
   if (seated && !myTurn && turnLeft() === 0 && isOnline(G.order[G.turn]) && !G.practice) extra.push(`<button class="btn" data-a="skip">Skip ${esc(nameOf(G.order[G.turn]))}</button>`);
   const canCall = myTurn && hand.length === 2 && !G.drew;
-  const n = hand.length, lbl = `<div class="handlbl"><span>Your hand · ${n} card${n === 1 ? '' : 's'}</span></div>`;
+  const ps = powerState();
+  if (swapMode && !(ps && ps.usable.includes('swap'))) swapMode = false;
+  if (swapMode) {
+    el.innerHTML = `<div class="swapbar">${BOLT}<b>Tap a card to swap it</b><button class="btn sm" data-a="swapcancel">Cancel</button></div>`;
+    el.onclick = (e) => { if (e.target.closest('[data-a="swapcancel"]')) { swapMode = false; render(); } };
+    return;
+  }
+  let chip = '', shieldBtn = '';
+  if (ps && ps.myTurn) {
+    if (ps.usable.includes('shield')) shieldBtn = `<button class="pwbtn big" data-a="pw" data-k="shield">${BOLT}Shield · take none</button>`;
+    const rest = ps.usable.filter((k) => k !== 'shield');
+    if (rest.length) chip = `<button class="pwbtn" data-a="pw" data-k="${rest.length > 1 ? 'pick' : rest[0]}" aria-label="Use a power${rest.length > 1 ? '' : ': ' + POWER_INFO[rest[0]].name}">${BOLT}${rest.length > 1 ? 'Power' : POWER_INFO[rest[0]].name}</button>`;
+    else if (ps.p.left === 0 && ps.p.used.length && !(G.pending > 0)) chip = `<span class="pwbtn used" aria-label="Power used this game">${BOLT}Used</span>`;
+  }
+  const n = hand.length, lbl = `<div class="handlbl ${chip ? 'has-pw' : ''}"><span>Your hand · ${n} card${n === 1 ? '' : 's'}</span>${chip}</div>`;
   let main;
-  if (canCall) main = armedCall ? '<button class="lcdone" data-a="arm" aria-pressed="true"><svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="3" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M5 12.5l4.5 4.5L19 7.5"/></svg>Last card called</button>' : '<button class="lcbtn" data-a="arm" aria-pressed="false">Last card!</button>';
+  if (canCall) main = (armedCall ? '<button class="lcdone" data-a="arm" aria-pressed="true"><svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="3" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M5 12.5l4.5 4.5L19 7.5"/></svg>Last card called</button>' : '<button class="lcbtn" data-a="arm" aria-pressed="false">Last card!</button>');
+  if (canCall && chip) main = `<div class="slot-row">${main}${chip}</div>`;
   else if (extra.length) main = '';
   else if (!myTurn && n > 1 && !G.practice) main = '<div class="t2-reacts" role="group" aria-label="Quick reactions"><button data-e="😂" aria-label="Laugh">😂</button><button data-e="😱" aria-label="Shock">😱</button><button data-e="😤" aria-label="Annoyed">😤</button><button data-e="👏" aria-label="Clap">👏</button></div>';
   else main = lbl;
-  el.innerHTML = `${extra.length ? `<div class="t2-extra">${extra.join('')}</div>` : ''}${main}`;
+  el.innerHTML = `${extra.length ? `<div class="t2-extra">${extra.join('')}</div>` : ''}${shieldBtn}${main}`;
   el.onclick = (e) => {
+    const pb = e.target.closest('[data-a="pw"]'); if (pb) { if (pb.dataset.k === 'pick') openPowerPick(powerState().usable); else usePower(pb.dataset.k); return; }
     const r = e.target.closest('[data-e]'); if (r) { send('react', { e: r.dataset.e }); r.animate && r.animate([{ transform: 'scale(1)' }, { transform: 'scale(1.35)' }, { transform: 'scale(1)' }], { duration: 300 }); return; }
     const t = e.target.closest('button'); if (!t || t.disabled) return; const a = t.dataset.a;
     if (a === 'arm') { toggleCall(); return; }
@@ -2562,6 +2704,18 @@ setInterval(() => {
   if (hadSkip !== needSkip) renderActions();
 }, 1000);
 
+// someone at the table used a power and you don't have one: the reason to bring a friend, once a day
+let pwNudgeKey = '';
+function pwNudgeHTML() {
+  if (!me || G.practice || !G.powers || G.powers.me || !G.order.includes(G.me)) return '';
+  const used = Object.entries(G.powers.used || {}).find(([u]) => u !== G.me);
+  if (!used) return '';
+  const k = G.code + ':' + G.round, today = new Date().toDateString();
+  if (pwNudgeKey !== k) { if (load('lc-pw-nudge') === today) return ''; store('lc-pw-nudge', today); pwNudgeKey = k; track('powers_nudge_shown', {}); }
+  const pw = POWER_INFO[used[1][0]] || POWER_INFO.swap;
+  return `<section class="pw-nudge"><div class="pn-top">${miniBack(pw.back, 32)}<span><b>${esc(nameOf(used[0]))} used ${pw.name} this round</b><span>Bring one friend and Swap is yours too.</span></span></div>
+    <a class="btn wa-btn block" id="pwNudgeWa" href="${waHref(shareText(nameOf(G.host), inviteLink()))}" target="_blank" rel="noopener">${WA_IC}Invite a friend</a></section>`;
+}
 function overHTML() {
   const ps = G.order.slice().sort((a, b) => (G.wins[b] || 0) - (G.wins[a] || 0) || count(a) - count(b));
   const nm = (u) => (u === G.me ? 'You' : esc(nameOf(u)));
@@ -2590,6 +2744,7 @@ function overHTML() {
     ${head('Round ' + (G.round || 1), title, rec ? `<span class="ov-rec">${ICON.trophy}+1${rec.rank ? ' · #' + rec.rank : ''}</span>` : '')}
     <div class="ov-stand"><div class="ov-th"><span>Player</span><span>Round wins</span></div>
       ${ps.map((u) => `<div class="ov-row">${av(u, 'sm')}<b>${nm(u)}</b><span class="ov-left">${left(u)}</span><span class="ov-n">${G.wins[u] || 0}</span></div>`).join('')}</div>
+    ${pwNudgeHTML()}
     ${readyHTML()}
     <div class="ov-btns"><button class="btn ov-b" id="overBoard">${ICON.rank || ''}Ranks</button><button class="btn ov-b" id="overChat">${ICON_CHAT}<span id="overChatN">Chat${unread ? ' · ' + (unread > 9 ? '9+' : unread) : ''}</span></button><button class="btn ov-b out" id="overLeave">${LV_ICON.out.replace('width="22" height="22"', 'width="18" height="18"')}Leave</button></div>
     ${keep && emailOn ? keepCardHTML('over', G.winner === G.me) : keep ? `<div class="keep-card" id="keepCard"><span class="t"><b>Keep @${esc(me.name)} yours</b><span>Pick a PIN so you can sign in on another phone.</span></span><button class="btn sm light" id="keepOpen">Pick a PIN</button></div>` : ''}
@@ -3100,9 +3255,13 @@ function startPractice() {
   practice = { s, bots, level: prOpts.level, coach: !!prOpts.coach, seen: new Set(), hint: null, timer: null, extra: [] };
   curCode = PRACTICE; G = null; seenV = -1; lastTopV = -1; armedCall = false; chatMsgs = []; unread = 0; recorded = null;
   show('game'); setHash(''); $('#gCode').textContent = 'Practice';
-  E.dealRound(s, ['you', ...bots.map((b) => b.id)]); s.v++;
+  E.dealRound(s, ['you', ...bots.map((b) => b.id)], practicePowers()); s.v++;
   practiceStat(); track('practice_started', { bots: bots.length, first_time: !load('lc-coach-done') });
   practiceEmit();
+}
+function practicePowers() {
+  const f = myRefs, lvl = f && f.email && f.level ? f.level.id : null;
+  return lvl && POWERS_BY_LVL[lvl] ? { you: { have: POWERS_BY_LVL[lvl], left: lvl === 'fame' ? 2 : 1 } } : null;
 }
 function endPractice() {
   if (!practice) return;
@@ -3120,6 +3279,8 @@ function practiceView() {
     top: s.discard[s.discard.length - 1] || null, pile: s.discard.length, deckCount: s.deck.length, counts, hand: (s.hands.you || []).slice(),
     unsafe: s.unsafe || null, turnAt: s.turnAt || 0, winner: s.winner || null, wins: Object.assign({}, s.wins), log: s.log.slice(-6),
     now: Date.now(), requests: [], practice: { level: practice.level },
+    powers: s.powers ? { me: s.powers.you || null, used: Object.fromEntries(Object.entries(s.powers).filter(([, v]) => v.used.length).map(([u, v]) => [u, v.used])) } : null,
+    fresh: s.fresh && s.fresh.uid === 'you' ? s.fresh : null,
   };
 }
 function practiceEmit() {
@@ -3137,7 +3298,8 @@ function practiceAct(ev, d) {
   else if (ev === 'pass') ok = E.applyPass(s, 'you');
   else if (ev === 'lateCall') ok = E.applyLateCall(s, 'you', s.unsafeV);
   else if (ev === 'catch') ok = !!s.unsafe && s.unsafe !== 'you' && E.applyCatch(s, 'you', s.unsafe, s.unsafeV);
-  else if (ev === 'start') { if (s.status !== 'playing') { E.dealRound(s, ['you', ...practice.bots.map((b) => b.id)]); ok = true; practiceStat(); } }
+  else if (ev === 'start') { if (s.status !== 'playing') { E.dealRound(s, ['you', ...practice.bots.map((b) => b.id)], practicePowers()); ok = true; practiceStat(); } }
+  else if (ev === 'power') ok = E.applyPower(s, 'you', d.kind, d.i);
   else if (ev === 'away' || ev === 'leave') { endPractice(); return { ok: true }; }
   else return { ok: false };
   if (ok) { s.v++; practiceEmit(); }
@@ -3219,6 +3381,7 @@ const COACH = [
 ];
 function hideCoach() { const c = $('#coach'); if (c) c.hidden = true; }
 function coachUpdate() {
+  if (powerTip()) return;
   if (!practice || !practice.coach || !G || G.status !== 'playing' || view !== 'game') { hideCoach(); return; }
   const my = G.order[G.turn] === G.me;
   const R = { discard: [G.top], color: G.color, pending: G.pending };

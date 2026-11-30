@@ -194,7 +194,7 @@ function newTable(hostId) {
   const code = newCode();
   const t = {
     code, created: Date.now(), lastActive: Date.now(), rev: 0, names: {}, chat: [], players: new Map(),
-    s: { code, host: hostId, status: 'lobby', settings: { stack: true, drawUntil: false }, v: 0, wins: {}, round: 0, order: [], hands: {}, deck: [], discard: [], log: [] },
+    s: { code, host: hostId, status: 'lobby', settings: { stack: true, drawUntil: false, powers: true }, v: 0, wins: {}, round: 0, order: [], hands: {}, deck: [], discard: [], log: [] },
   };
   tables.set(code, t);
   return t;
@@ -295,6 +295,8 @@ function viewFor(t, pid) {
     color: s.color, top: s.discard[s.discard.length - 1] || null, pile: s.discard.length, deckCount: s.deck.length,
     counts, hand: (s.hands && s.hands[pid]) || [], unsafe: s.unsafe || null, turnAt: s.turnAt || 0, skipAt: t.holdAt || 0,
     missed: missedFor(t, pid),
+    powers: s.powers ? { me: s.powers[pid] || null, used: Object.fromEntries(Object.entries(s.powers).filter(([, v]) => v.used.length).map(([u, v]) => [u, v.used])) } : null,
+    fresh: s.fresh && s.fresh.uid === pid ? s.fresh : null,
     winner: s.winner || null, wins: s.wins || {}, log: (s.log || []).slice(-6), now: Date.now(),
     ready: s.status === 'over' && t.ready ? [...t.ready].filter((id) => t.players.has(id)) : [], dealAt: s.status === 'over' ? t.dealAt || 0 : 0,
     home: t.home ? { slug: Accounts.slugOf(t.home), name: t.homeName || '' } : null, deckBack: (hostPerk && hostPerk.back) || 'classic',
@@ -413,7 +415,7 @@ function autoDeal(t) {
   if (tables.get(t.code) !== t || t.s.status !== 'over') return;
   const seated = seatedOrder(t); if (seated.length < 2) return;
   t.ready = null;
-  if (act(t, (s) => { if (s.status === 'playing') return false; E.dealRound(s, seated); })) Accounts.bumpStat('deals').catch(() => {});
+  if (act(t, (s) => { if (s.status === 'playing') return false; E.dealRound(s, seated, powersFor(t, seated)); })) Accounts.bumpStat('deals').catch(() => {});
 }
 
 function plainLog(t) {
@@ -545,6 +547,16 @@ function creditFriends(keys) {
       if (!ADMINS.has(res.ref)) Analytics.capture(res.ref, 'friend_counted', { friends: res.n, level: res.level ? res.level.id : null, app_version: BUILD });
     }).catch((e) => console.error('credit friend', e.message));
   }
+}
+// powers at the deal, from each player's level (rewards need an email, so lvl is only set when they have one)
+const POWERS_BY_LVL = { dealer: ['swap'], boss: ['swap', 'shield'], legend: ['swap', 'shield', 'wild'], fame: ['swap', 'shield', 'wild'] };
+function powersFor(t, seated) {
+  const out = {};
+  for (const id of seated) {
+    const p = t.players.get(id), lvl = p && p.account ? (perkOf(p.account) || {}).lvl : null;
+    if (lvl && POWERS_BY_LVL[lvl]) out[id] = { have: POWERS_BY_LVL[lvl], left: lvl === 'fame' ? 2 : 1 };
+  }
+  return out;
 }
 // badges and card backs for the table view, cached for a few minutes per account
 const perks = new Map();
@@ -1139,9 +1151,10 @@ io.on('connection', (socket) => {
 
   // ----- host-only controls -----
   on('setting', ({ key }, ack) => {
-    const c = ctx(); if (!c || !['stack', 'drawUntil', 'approve'].includes(key)) return ack({ ok: false });
+    const c = ctx(); if (!c || !['stack', 'drawUntil', 'approve', 'powers'].includes(key)) return ack({ ok: false });
     if (!hostOnly(c, ack)) return;
     if (key === 'approve') return ack({ ok: act(c.t, (s) => { s.settings.approve = !s.settings.approve; }) });
+    if (key === 'powers') { const ok = act(c.t, (s) => { if (s.status === 'playing') return false; s.settings.powers = s.settings.powers === false; }); if (ok) track('powers_setting', { on: c.s.settings.powers !== false }); return ack({ ok }); }
     ack({ ok: act(c.t, (s) => { if (s.status !== 'lobby') return false; s.settings[key] = !s.settings[key]; }) });
   });
   on('start', (_, ack) => {
@@ -1149,7 +1162,7 @@ io.on('connection', (socket) => {
     if (!hostOnly(c, ack)) return;
     const seated = seatedOrder(c.t);
     if (seated.length < 2) return ack({ ok: false, error: 'You need at least 2 players.' });
-    const ok = act(c.t, (s) => { if (s.status === 'playing') return false; E.dealRound(s, seated); });
+    const ok = act(c.t, (s) => { if (s.status === 'playing') return false; E.dealRound(s, seated, powersFor(c.t, seated)); });
     if (ok) Accounts.bumpStat('deals').catch(() => {});
     ack({ ok });
     if (ok && c.s.round === 1) alertAdmins('start', c.t).catch(() => {});
@@ -1206,6 +1219,12 @@ io.on('connection', (socket) => {
     if (ok) { roundStat(c.t, 'plays'); if (called) roundStat(c.t, 'calls'); } else track('action_refused', { action: 'play', error: c.s.status !== 'playing' ? 'round_not_running' : c.s.order[c.s.turn] !== c.me ? 'not_your_turn' : 'card_not_allowed' });
     ack({ ok, error: ok ? null : 'That card can’t be played right now.' });
     if (ok && c.s.status === 'over' && c.s.winner === c.me) recordRound(c.t, 'lastcard');
+  });
+  on('power', ({ kind, i }, ack) => {
+    const c = ctx(); if (!c || !E.POWERS[kind] || (kind === 'swap' && !Number.isInteger(i))) return ack({ ok: false });
+    const ok = act(c.t, (s) => E.applyPower(s, c.me, kind, i));
+    if (ok) { roundStat(c.t, 'powers'); track('power_used', { power: kind }); }
+    ack({ ok, error: ok ? null : 'You can’t use that power right now.' });
   });
   on('draw', (_, ack) => {
     const c = ctx(); const ok = !!c && act(c.t, (s) => E.applyDraw(s, c.me));

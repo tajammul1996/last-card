@@ -44,11 +44,11 @@ function drawCards(s,uid,k){
   }
   return got;
 }
-function advance(s,k){s.turn=mod(s.turn+s.dir*k,s.order.length);s.turnAt=Date.now();s.drew=false;}
+function advance(s,k){s.turn=mod(s.turn+s.dir*k,s.order.length);s.turnAt=Date.now();s.drew=false;s.fresh=null;}
 function pushLog(s,msg,kind){s.log=(s.log||[]).concat({v:s.v,msg,kind:kind||''}).slice(-14);}
 function nextUid(s,k){return s.order[mod(s.turn+s.dir*(k||1),s.order.length)];}
 
-function dealRound(s,seated){
+function dealRound(s,seated,powers){
   const deck=shuffle(buildDeck());const hands={};
   seated.forEach(u=>hands[u]=[]);
   for(let r=0;r<7;r++) seated.forEach(u=>hands[u].push(deck.pop()));
@@ -58,6 +58,9 @@ function dealRound(s,seated){
     turn:Math.floor(Math.random()*seated.length),dir:1,pending:0,drew:false,unsafe:null,unsafeV:0,
     winner:null,turnAt:Date.now(),round:(s.round||0)+1,last:null});
   s.wins=Object.assign({},s.wins||{});
+  // powers from card backs: { uid: { have:['swap',...], left:1 } }, fresh each round
+  s.powers={};s.fresh=null;
+  for(const u of seated){const p=powers&&powers[u];if(p&&p.have&&p.have.length) s.powers[u]={have:p.have.slice(),left:p.left||1,used:[]};}
   s.log=[];
   pushLog(s,'Round '+s.round+': '+T(s.order[s.turn])+' goes first');
 }
@@ -65,6 +68,7 @@ function dealRound(s,seated){
 /* returns false when the move is not allowed */
 function applyPlay(s,me,idx,chosen,called){
   if(s.status!=='playing'||s.order[s.turn]!==me) return false;
+  s.fresh=null;
   const h=s.hands[me];const c=h[idx];
   if(!c) return false;
   if(s.drew && idx!==h.length-1) return false;
@@ -108,6 +112,7 @@ function applyPlay(s,me,idx,chosen,called){
 }
 function applyDraw(s,me){
   if(s.status!=='playing'||s.order[s.turn]!==me) return false;
+  s.fresh=null;
   if(s.drew&&!(s.pending>0)) return false;
   s.unsafe=null;
   if(s.pending>0){
@@ -162,7 +167,42 @@ function applyRemove(s,uid){
   return true;
 }
 
+/* Powers, one use per round (two with Double), on your own turn:
+   swap: trade card idx for the top of the deck, then play as normal
+   wild: add a Wild to your hand
+   shield: cards stacked on you are blocked; then play as normal */
+const POWERS={swap:'Swap',shield:'Shield',wild:'Wild'};
+function powersOn(s){return !(s.settings&&s.settings.powers===false);}
+function canPower(s,me,kind){
+  if(s.status!=='playing'||!powersOn(s)||s.order[s.turn]!==me) return false;
+  const p=s.powers&&s.powers[me];
+  if(!p||p.left<1||p.have.indexOf(kind)<0) return false;
+  if(kind==='shield') return s.pending>0;
+  return !(s.pending>0)&&!s.drew;
+}
+function applyPower(s,me,kind,idx){
+  if(!canPower(s,me,kind)) return false;
+  const h=s.hands[me];
+  if(kind==='swap'){
+    const c=h[idx];if(!c) return false;
+    if(!s.deck.length) refill(s);
+    if(!s.deck.length) return false;
+    h.splice(idx,1);const got=s.deck.pop();
+    s.deck.splice(Math.floor(Math.random()*(s.deck.length+1)),0,c);
+    h.push(got);s.fresh={uid:me,kind:'swap',card:got};
+    pushLog(s,T(me)+' used Swap','power');
+  }else if(kind==='wild'){
+    h.push('wW');s.fresh={uid:me,kind:'wild',card:'wW'};
+    pushLog(s,T(me)+' used Wild','power');
+  }else if(kind==='shield'){
+    const k=s.pending;s.pending=0;
+    pushLog(s,T(me)+' used Shield and blocked +'+k,'power');
+  }else return false;
+  const p=s.powers[me];p.left--;p.used.push(kind);
+  return true;
+}
+
 if(typeof module!=='undefined'){
   module.exports={COLORS,CVAR,VORD,CORD,cc,cv,mod,T,buildDeck,shuffle,label,cardName,topOf,canPlay,refill,drawCards,advance,pushLog,nextUid,
-    dealRound,applyPlay,applyDraw,applyPass,applyCatch,applyLateCall,applySkipIdle,applyRemove};
+    dealRound,applyPlay,applyDraw,applyPass,applyCatch,applyLateCall,applySkipIdle,applyRemove,POWERS,powersOn,canPower,applyPower};
 }
