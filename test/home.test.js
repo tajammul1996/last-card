@@ -104,6 +104,11 @@ async function check(name, sess, ls, want, opts) {
         assert(!(await pg.$('#homeOld:not([hidden])')), 'old Home blocks stay hidden');
         await pg.click('#h1Play'); await sleep(400);
         assert(await pg.isVisible('#signin'), 'Play now asks for a username first');
+        // a phone reloads the page while they fetch the code from their email: they come back to the code box
+        await pg.fill('#siName', 'reloader'); await pg.fill('#siEmail', 'reloader@example.com'); await sleep(700);
+        await pg.click('#siGo'); await pg.waitForSelector('#siCode', { timeout: 4000 });
+        await pg.reload(); await sleep(2500);
+        assert(await pg.isVisible('#siCode'), 'the code step survives a reload');
       },
     });
     await check('sign-up day: Play now, no pop-up', fresh.sess, { 'lc-signed-up': String(Date.now()) }, { kind: 'play' });

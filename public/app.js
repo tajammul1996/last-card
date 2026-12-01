@@ -1070,7 +1070,7 @@ function paintNow() {
   on('lineInstallX', () => { $('#installX').click(); paintNow(); });
   if (nowSeen !== k) { nowSeen = k; track('home_now_shown', { kind: k }); }
   // a sign-up waiting for its code (the page reloaded): straight back to the code
-  if (k === 'first' && !paintNow.restored && $('#signin').hidden) {
+  if (k === 'first' && !paintNow.restored && $('#signin').hidden && emailOn) { // emailOn is known once the server has answered
     paintNow.restored = true;
     let su = null; try { su = JSON.parse(sessionStorage.getItem('lc-su') || 'null'); } catch (e) {}
     if (su && Date.now() - su.at < 10 * 60000) openSignIn();
