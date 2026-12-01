@@ -519,9 +519,6 @@ body.in-game .toast{font-size:13px;padding:7px 12px;max-width:340px}
 .toast.win{background:var(--gold);color:var(--gold-ink)}
 .toast.chatmsg{background:var(--panel);color:var(--ink);border:1px solid var(--line);text-align:left}
 .toast.chatmsg b{color:var(--gold)}
-#updateBar{position:fixed;left:12px;right:12px;top:12px;z-index:70;background:var(--gold);color:var(--gold-ink);border-radius:14px;padding:10px 12px;display:flex;align-items:center;gap:10px;font-weight:700;max-width:536px;margin:0 auto}
-#updateBar span{flex:1;font-size:14px}
-#updateBar .btn{min-height:36px;background:var(--gold-ink);color:var(--gold);border:0}
 .floater{position:fixed;bottom:220px;font-size:40px;z-index:45;pointer-events:none;animation:floatup 2.2s ease-out forwards;text-align:center}
 .floater small{display:block;font-size:12px;font-weight:800;color:var(--ink);text-shadow:0 1px 2px #000}
 .confetti{position:fixed;top:-20px;width:10px;height:16px;z-index:38;pointer-events:none;border-radius:2px;animation:fall linear forwards}
@@ -1764,7 +1761,6 @@ html:not(.booted) #home,html:not(.booted) #tabbar{display:none}
 
 <div id="toasts" aria-live="polite"></div>
 <div id="conn" role="status" aria-live="polite" hidden></div>
-<div id="updateBar" hidden><span>A new version of the game is ready.</span><button class="btn sm" id="reloadBtn">Refresh</button></div>
 
 <script src="/move.js?v=__V__"></script>
 </body>

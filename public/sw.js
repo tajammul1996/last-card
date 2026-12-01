@@ -1,11 +1,12 @@
 /* Last Card service worker.
-   - Opening the app shows the saved copy at once and fetches the latest in the background,
-     so a return visit is instant even on a bad network. After a deploy the game shows a
-     "new version" bar (the server tells it), and the next open is the new version.
+   - Opening the app asks the server for the latest page first. If that takes longer than
+     NAV_TIMEOUT_MS (bad network) or fails (offline), the saved copy opens instead, and the
+     fresh one is saved for next time. If an old copy still opens, the app updates itself.
    - Scripts with a version in their address (?v=…) never change, so they come from the cache.
    - Offline, the saved app still opens and practice works.
    - Your-turn alerts arrive while the app is closed. */
-const CACHE = 'lc-v3';
+const CACHE = 'lc-v4';
+const NAV_TIMEOUT_MS = 3000;
 const SHELL = ['/', '/socket.io/socket.io.min.js', '/manifest.webmanifest', '/icons/icon-192.png', '/icons/icon-512.png', '/icon.svg'];
 
 self.addEventListener('install', (e) => {
@@ -37,10 +38,15 @@ self.addEventListener('fetch', (e) => {
   // the app page (home, and personal /t/ links): saved copy now, fresh copy for next time
   if (req.mode === 'navigate' && (url.pathname === '/' || /^\/t\/[^/]+\/?$/.test(url.pathname))) {
     e.respondWith(caches.open(CACHE).then(async (c) => {
+      const net = fetch(url.pathname === '/' ? '/' + url.search : '/', { cache: 'no-store', credentials: 'same-origin' })
+        .then((r) => { if (r.ok) c.put('/', r.clone()); return r; });
       const hit = await c.match('/');
-      const net = fetch(url.pathname === '/' ? req : '/', { cache: 'no-cache' }).then((r) => { if (r.ok) c.put('/', r.clone()); return r; });
-      if (hit) { e.waitUntil(net.catch(() => {})); return hit; }
-      return net.catch(() => new Response('Offline', { status: 503 }));
+      if (!hit) return net.catch(() => new Response('Offline', { status: 503 }));
+      // fresh page first; the saved copy only when the network is slow or gone
+      const fresh = await Promise.race([net.then((r) => (r.ok ? r : null), () => null), new Promise((res) => setTimeout(() => res(null), NAV_TIMEOUT_MS))]);
+      if (fresh) return fresh;
+      e.waitUntil(net.catch(() => {}));
+      return hit;
     }));
     return;
   }

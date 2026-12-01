@@ -207,7 +207,7 @@ function whenReady(ms) {
   return new Promise((r) => { const f = () => { clearTimeout(t); r(true); }; const t = setTimeout(() => { const i = readyWaiters.indexOf(f); if (i >= 0) readyWaiters.splice(i, 1); r(false); }, ms); readyWaiters.push(f); });
 }
 function send(ev, data, quiet, ms) {
-  if (practice && curCode === PRACTICE) return Promise.resolve(practiceAct(ev, data || {}));
+  if (practice && curCode === PRACTICE && !/^(hello|version)$/.test(ev)) return Promise.resolve(practiceAct(ev, data || {})); // the connection itself still talks to the server
   // watching as admin is look-only: nothing that would touch the table leaves this phone
   if (adminWatching && !/^(admin|hello|vapid|pushSub|leaderboard|login|logout|checkName)/.test(ev)) return Promise.resolve({ ok: false });
   return new Promise(async (res) => {
@@ -665,10 +665,10 @@ window.addEventListener('error', (e) => { track('client_error', { message: Strin
 socket.on('connect', async () => {
   everConnected = true; heard(); connPaint();
   const r = await send('hello', { token, session, installed: isStandalone() }, true);
-  if (r.build) { if (!build) build = (window.LC_V && window.LC_V !== '__V__' ? window.LC_V : '') || r.build; if (r.build !== build) $('#updateBar').hidden = false; } // a saved copy of the app that's older than the server: offer the new one
+  if (r.build) { if (!build) build = (window.LC_V && window.LC_V !== '__V__' ? window.LC_V : '') || r.build; noteServerBuild(r.build); } // an older saved copy of the app updates itself
   if (r.ok) { me = r.account || null; emailOn = !!r.emailOn; if (!r.sessionValid) { session = ''; store('lc-session', ''); } last = r.last || null; saveMe(); }
   if (r.ok) { connReady = true; readyWaiters.splice(0).forEach((f) => f()); }
-  if (r.ok && !phStarted) { startAnalytics(r.analytics); if (r.analytics) trackOpened(); } else phWho();
+  if (r.ok && !phStarted) { startAnalytics(r.analytics); if (r.analytics) { trackOpened(); reportUpdate(); } } else phWho();
   ready = true; $('#homeNote').textContent = '';
   if (view === 'game' && curCode && !hashCode() && !practice && !adminWatching) setHash(curCode);
   setOffline(false);
@@ -789,7 +789,69 @@ socket.on('chat', (m) => {
     if (!visible) { unread++; updateBadge(); toast('', 'chatmsg', `<b>${esc(nameOf(m.by))}:</b> ${esc(m.text)}`); }
   }
 });
-$('#reloadBtn').onclick = () => location.reload();
+/* ---------- staying up to date ----------
+   When the server runs a newer version than this page, the app updates itself: right away on Home,
+   in a lobby or between rounds; mid-round, during the Play now countdown, or while you're typing,
+   it waits for the next safe moment. At most once per version (old and new servers overlap during
+   a deploy, so the versions can disagree for a minute) and three times per session, so it can't loop. */
+let serverBuild = null, updateWanted = false, updateBusy = false, updateTimer = null;
+function noteServerBuild(b) {
+  serverBuild = b;
+  if (!build || b === build) { updateWanted = false; return; }
+  updateWanted = true;
+  maybeUpdate();
+  clearInterval(updateTimer); updateTimer = setInterval(maybeUpdate, 2000);
+}
+function updateSafe() {
+  if (view === 'game' && G) {
+    if (G.practice) return G.status !== 'playing';
+    if (G.status === 'playing') return false;
+    if (G.status === 'lobby' && G.quick) return false; // finding players / dealing in 3
+    if (G.status === 'over' && G.dealAt) return false; // the next round is about to deal
+  }
+  // half-typed: a sign-up, chat, feedback, a code
+  const typing = [...document.querySelectorAll('input:not([type=hidden]):not([type=checkbox]):not([readonly]), textarea')]
+    .some((el) => el.offsetParent !== null && String(el.value || '').trim() && el.defaultValue !== el.value);
+  return !typing;
+}
+function updateWhere() {
+  if (Date.now() - (window.LC_BOOT || 0) < 15000) return 'open';
+  if (view === 'game' && G) return G.practice ? 'practice' : G.status === 'over' ? 'after_round' : 'lobby';
+  return view || 'home';
+}
+function maybeUpdate() {
+  if (!updateWanted || updateBusy) return;
+  if (updateSafe()) hardRefresh(updateWhere());
+}
+async function hardRefresh(where) {
+  updateBusy = true;
+  let n = 0, seen = null;
+  try { n = Number(sessionStorage.getItem('lc-upd-n') || 0); seen = sessionStorage.getItem('lc-upd-' + serverBuild); } catch (e) { n = 99; }
+  if (seen || n >= 3) { updateWanted = false; clearInterval(updateTimer); updateBusy = false; track('app_update_skipped', { running: build, server: serverBuild, reason: seen ? 'tried_this_version' : 'too_many' }); return; }
+  try { sessionStorage.setItem('lc-upd-' + serverBuild, '1'); sessionStorage.setItem('lc-upd-n', String(n + 1)); } catch (e) {}
+  store('lc-updated', JSON.stringify({ from: build, to: serverBuild, where, at: Date.now() }));
+  try {
+    // a real hard refresh: new offline worker, saved page dropped, then reload from the network
+    if ('serviceWorker' in navigator) { const reg = await navigator.serviceWorker.getRegistration(); if (reg) await Promise.race([reg.update().catch(() => {}), new Promise((r) => setTimeout(r, 2500))]); }
+    if ('caches' in window) for (const k of await caches.keys()) await (await caches.open(k)).delete('/');
+  } catch (e) {}
+  location.reload();
+}
+// after an update: say it happened (and whether the new version is the one now running)
+function reportUpdate() {
+  const raw = load('lc-updated'); if (!raw) return;
+  store('lc-updated', '');
+  try {
+    const u = JSON.parse(raw);
+    track('app_updated', { from_version: u.from, to_version: u.to, where: u.where, now_running: build, landed: build === u.to, seconds: Math.round(((window.LC_BOOT || Date.now()) - u.at) / 1000) });
+  } catch (e) {}
+}
+// back from the background: check the version again (the connection may have stayed up through a deploy)
+let hiddenAt = 0;
+document.addEventListener('visibilitychange', async () => {
+  if (document.visibilityState === 'hidden') { hiddenAt = Date.now(); return; }
+  if (hiddenAt && Date.now() - hiddenAt > 60_000 && socket.connected) { const r = await send('version', {}, true); if (r && r.build) noteServerBuild(r.build); }
+});
 
 /* ---------- home ---------- */
 $('#acctBtn').onclick = () => { if (!me && view === 'home' && $('#homeAuthSlot #siName')) $('#siName').focus(); else openSignIn(); };
@@ -1791,6 +1853,7 @@ function maybeMissed() {
   document.body.appendChild(el);
 }
 function render() {
+  if (updateWanted) setTimeout(maybeUpdate, 0);
   if (view !== 'game' || !G) return;
   const st = G.settings || {};
   document.body.classList.toggle('practice', !!G.practice);

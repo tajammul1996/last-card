@@ -844,6 +844,7 @@ io.on('connection', (socket) => {
     return false;
   };
 
+  on('version', (_, ack) => ack({ ok: true, build: BUILD }));
   on('hello', async ({ token, session, installed }, ack) => {
     if (!validToken(token)) return ack({ ok: false, error: 'Bad token', build: BUILD });
     socket.data.token = token; socket.data.installed = !!installed;

@@ -5,7 +5,7 @@
   "main": "server.js",
   "scripts": {
     "start": "node server.js",
-    "test": "node test/play.test.js && node test/restart.test.js && node test/approve.test.js && node test/admin.test.js && node test/idle.test.js && node test/feedback.test.js && node test/analytics.test.js && node test/links.test.js && node test/email.test.js && node test/ready.test.js && node test/hold.test.js && node test/newplayers.test.js && node test/signup.test.js && node test/powers.test.js && node test/testers.test.js && node test/playnow.test.js"
+    "test": "node test/play.test.js && node test/restart.test.js && node test/approve.test.js && node test/admin.test.js && node test/idle.test.js && node test/feedback.test.js && node test/analytics.test.js && node test/links.test.js && node test/email.test.js && node test/ready.test.js && node test/hold.test.js && node test/newplayers.test.js && node test/signup.test.js && node test/powers.test.js && node test/testers.test.js && node test/playnow.test.js && node test/update.test.js"
   },
   "license": "MIT",
   "dependencies": {
@@ -17,6 +17,7 @@
     "web-push": "^3.6.7"
   },
   "devDependencies": {
+    "playwright-core": "^1.65.1",
     "socket.io-client": "^4.8.4"
   },
   "engines": {
