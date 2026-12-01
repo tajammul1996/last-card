@@ -536,6 +536,7 @@ async function sendSignInCode(who) {
   setTimeout(() => { const c = $('#siCode'); if (c) c.focus(); }, 30);
 }
 function finishSignIn(r) {
+  if (r.created) store('lc-signed-up', String(Date.now()));
   me = { name: r.name, key: r.key, slug: r.slug, protect: r.protect, pending: r.pending || null, admin: !!r.admin, tester: !!r.tester }; myRefs = null; store('lc-ref', ''); session = r.session; store('lc-session', session); store('lc-nick', r.name); last = r.last || last; saveMe();
   rememberName(r.name); resetAuth(); dropSignup(); loadFb(); phWho();
   $('#signin').hidden = true;
@@ -912,8 +913,8 @@ function showHome(tab) {
   // signed out: the sign-in form sits right on the page instead of hiding behind a header button
   const authBox = $('#homeAuth');
   authBox.hidden = !!me; $('#newGameBox').hidden = !me;
-  if (!me) { afterSignIn = null; authJoinLabel = ''; $('#homeAuthSlot').appendChild($('#siForm')); if (authStep === 'name') restoreSignup(); renderAuth(); }
-  else if (!$('#signin').contains($('#siForm'))) $('#siTitle').after($('#siForm'));
+  // the sign-in form lives in its sheet; Home's first-visit screen opens it (a sign-up waiting for its code reopens it)
+  if (!$('#signin').contains($('#siForm'))) $('#siTitle').after($('#siForm'));
   paintKeepHome(); paintRewHome();
   if (rewardQueue.length) setTimeout(maybeShowReward, 600);
   const box = $('#rejoinBox');
@@ -938,9 +939,143 @@ function showHome(tab) {
   $('#practiceRow').classList.toggle('hot', offline);
   paintInstall();
   if (!offline) loadHomeBoard();
+  paintNow();
 }
 $('#practiceRow').onclick = () => openPracticeSetup();
 $('#haPractice').onclick = () => openPracticeSetup();
+
+/* ---------- Home: one "Now" card, then short rows ----------
+   The card shows the single most useful thing right now, with one gold button:
+   a game you're in › an invite › your table with friends waiting › confirm your email › offline › Play now. */
+let nowKind = null, homeRefs = null, lastGroup = null, nowSeen = '';
+function homeKind() {
+  if (offline) return 'offline';
+  if (!me) return 'first';
+  if (me.pending && emailOn) return 'confirm';
+  if (last && !last.mine) return 'game';
+  if (invitePeek) return 'invite';
+  if (last && last.mine && last.players && last.players.length) return 'table';
+  return 'play';
+}
+const HI = {
+  people: '<svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="9" cy="8" r="3.5"/><path d="M2.5 20a6.5 6.5 0 0 1 13 0M16 4.5a3.5 3.5 0 0 1 0 7M21.5 20a6.5 6.5 0 0 0-4-6"/></svg>',
+  play: '<svg width="20" height="20" viewBox="0 0 24 24" fill="currentColor" aria-hidden="true"><path d="M8 5.5v13a1 1 0 0 0 1.5.9l10.4-6.5a1 1 0 0 0 0-1.8L9.5 4.6A1 1 0 0 0 8 5.5z"/></svg>',
+  bot: ICON_BOT.replace('width="24" height="24"', 'width="20" height="20"'),
+  kbd: '<svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="3" y="6" width="18" height="12" rx="2"/><path d="M7 10h.01M11 10h.01M15 10h.01M7 14h10"/></svg>',
+  wa: '<svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M21 12a8.5 8.5 0 0 1-12.6 7.4L3 21l1.6-5.2A8.5 8.5 0 1 1 21 12z"/></svg>',
+  off: '<svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" aria-hidden="true"><path d="M2 8.8a15 15 0 0 1 4.2-2.6M10.7 5.1A15 15 0 0 1 22 8.8M5 12.9a10 10 0 0 1 5.2-2.7M12 18h.01M2 2l20 20"/></svg>',
+  shield: '<svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 3l7 3v5c0 4.5-3 8.5-7 10-4-1.5-7-5.5-7-10V6z"/><path d="M9 12l2 2 4-4"/></svg>',
+};
+const hrow = (id, ic, t, sub, extra) => `<button type="button" class="hrow" id="${id}"><span class="ic">${HI[ic]}</span><span class="t"><b>${t}</b>${sub ? `<span>${sub}</span>` : ''}</span>${extra || '<span class="hchev" aria-hidden="true">›</span>'}</button>`;
+function paintNow() {
+  if (view !== 'home' || homeTab !== 'play') return;
+  const k = homeKind(); nowKind = k;
+  const box = $('#nowBox'), rows = $('#homeRows'), played = myStats ? myStats.played : null;
+  if (me && !myStats) loadMyStats().then(() => { if (view === 'home') paintNow(); });
+  const gw = $('#greet').parentElement;
+  gw.hidden = !(k === 'play' && me);
+  if (me) { $('#greet').textContent = `Hi ${me.name}`; $('#greetSub').textContent = ''; }
+  let card = '', list = [], lines = '', links = true;
+  if (k === 'first') {
+    const fan = [['r7', 40, 18, -12], ['wW', 112, 2, 0], ['b2', 190, 18, 12]].map(([c, x, y, r]) => `<span style="position:absolute;left:${x}px;top:${y}px;transform:rotate(${r}deg)">${cardHTML(c, { w: 72 })}</span>`).join('');
+    card = `<section class="hero1" aria-labelledby="h1T"><div class="fan3" aria-hidden="true">${fan}</div>
+      <h1 id="h1T">Match colours.<br>Call “Last card!”<br>Win.</h1>
+      <p>A quick card game for your phone. Free, nothing to install.</p>
+      <button class="btn gold block" id="h1Play">${HI.play}Play now</button>
+      <button class="btn block" id="h1Friends">${HI.people}Play with friends</button></section>
+      <p class="h-note">Username and email next, about 20 seconds.</p>`;
+  } else if (k === 'offline') {
+    card = `<section class="now calm" role="status"><p class="eye">${HI.off}You’re offline</p><h2>Practice while you wait</h2><p>Tables come back when you reconnect.</p><button class="btn gold block" id="nowGo">${HI.bot}Practice</button></section>`;
+    links = false;
+  } else if (k === 'confirm') {
+    $('#keepHome').innerHTML = '';
+    card = keepCardHTML('now');
+    list = [hrow('rowPractice', 'bot', 'Practice', 'Works without confirming')];
+    links = false;
+  } else if (k === 'game') {
+    const others = (last.players || []).filter((n) => n !== me.name);
+    const chip = last.status === 'playing' ? (last.yourTurn ? '<span class="hot">Your turn</span>' : '') : '';
+    const host = last.host && last.host !== me.name ? last.host : null;
+    const where = last.status === 'playing' ? `Round ${last.round || 1}` : last.status === 'over' ? 'Between rounds' : 'In the lobby';
+    card = `<section class="now" aria-labelledby="nowT"><p class="eye">${last.status === 'playing' ? 'Still playing' : 'Your last table'} ${chip}</p>
+      <div class="nwho"><span class="stackav" aria-hidden="true">${others.slice(0, 3).map((n) => avatarFor(n.toLowerCase(), n)).join('')}</span><span><h2 id="nowT" style="font-size:22px">${host ? `${esc(host)}’s table` : `Table ${esc(last.code)}`}</h2><p>${where}${others.length ? ' · with ' + esc(listNames(others.slice(0, 3))) + (others.length > 3 ? ` +${others.length - 3}` : '') : ''}</p></span></div>
+      <button class="btn gold block" id="nowGo">Back to the table</button></section>`;
+  } else if (k === 'invite') {
+    const i = invitePeek.info || {}, n = (i.players || []).length, st = i.status === 'lobby' ? 'in the lobby' : i.status === 'playing' ? `round ${i.round} is on` : 'between rounds';
+    card = `<section class="now teal" aria-labelledby="nowT"><p class="eye">You’re invited</p><button class="x" id="nowX" type="button" aria-label="Dismiss ${esc(invitePeek.host)}’s invite">✕</button>
+      <div class="nwho">${avatarFor(invitePeek.host.toLowerCase(), invitePeek.host, { size: 'md' })}<span><h2 id="nowT" style="font-size:22px">${esc(invitePeek.host)} is waiting for you</h2><p>${n} player${n === 1 ? '' : 's'} · ${st}</p></span></div>
+      <button class="btn gold block" id="nowGo">Join ${esc(invitePeek.host)}’s table</button></section>`;
+  } else if (k === 'table') {
+    const ps = last.players || [];
+    card = `<section class="now" aria-labelledby="nowT"><p class="eye">Your table is open</p>
+      <div class="nwho"><span class="stackav" aria-hidden="true">${ps.slice(0, 3).map((n) => avatarFor(n.toLowerCase(), n)).join('')}</span><span><h2 id="nowT" style="font-size:22px">${esc(listNames(ps.slice(0, 3)))}${ps.length > 3 ? ` +${ps.length - 3}` : ''} ${ps.length === 1 ? 'is' : 'are'} waiting</h2><p>${last.status === 'playing' ? `Round ${last.round || 1} is on` : 'Deal when you’re back'}</p></span></div>
+      <button class="btn gold block" id="nowGo">Go to your table</button></section>`;
+  } else {
+    card = `<section class="now" aria-labelledby="nowT"><p class="eye">Play now</p><h2 id="nowT">Jump into a game</h2>
+      <p>${played === 0 ? 'You’ll sit with players online. A game takes about 5 minutes.' : 'A game in seconds with players online.'}</p>
+      <button class="btn gold block" id="nowGo">${HI.play}Play now</button><p class="err" id="nowErr" role="alert"></p></section>`;
+  }
+  if (['play', 'game', 'invite'].includes(k)) {
+    const open = !!(last && last.mine);
+    list.push(`<div class="hrow-wrap">${hrow('rowFriends', 'people', 'Play with friends', open ? 'Your table is open · waiting for friends' : `Same link every time · ${esc(location.host)}/t/${esc(me.slug || slugFor(me.name))}`, ' ')}<a class="wa-sq" id="rowWa" href="${waHref(shareText(me.name, myLink()))}" target="_blank" rel="noopener" aria-label="Send your link on WhatsApp">${HI.wa}</a></div>`);
+    if (k === 'play' && lastGroup && lastGroup.online) list.push(hrow('rowRematch', 'people', `Rematch ${esc(listNames(lastGroup.names.slice(0, 3)))}`, `${lastGroup.online} online now`));
+    list.push(hrow('rowPractice', 'bot', 'Practice', 'Learn the cards, no one watching'));
+  } else if (k === 'table') {
+    list.push(hrow('rowPlayNow', 'play', 'Play now instead', 'A game with players online'), hrow('rowPractice', 'bot', 'Practice', 'Learn the cards, no one watching'));
+  }
+  // slim lines, only when they've been earned
+  if (k === 'play' && me) {
+    if (needsKeep() && emailOn && !me.pending) {
+      const w = myStats && myStats.wins;
+      lines += `<button type="button" class="hline gold" id="lineKeep">${HI.shield}<span class="t"><b>${w ? `Keep your ${w} win${w === 1 ? '' : 's'} safe` : `Keep @${esc(me.name)} yours`}</b><span>Add an email so ${w ? 'they follow' : 'it follows'} you to any phone. Unlocks friend rewards too.</span></span><span class="hchev" aria-hidden="true">›</span></button>`;
+    }
+    const f = homeRefs;
+    if (f && f.email && (played > 0 || f.n > 0)) {
+      const pill = (t) => `<span class="pwbtn mini">${BOLT}${t}</span>`;
+      if (!f.level) lines += `<button type="button" class="hline" id="lineRew">${miniBack('midnight', 30)}<span class="t"><b>Bring a friend, unlock ${pill('Swap')}</b><span>${f.n} / ${f.next ? f.next.n : 1} · a friend counts after their first game</span></span><span class="hchev" aria-hidden="true">›</span></button>`;
+      else {
+        const mine = POWERS_BY_LVL[f.level.id].map((x) => POWER_INFO[x].name), left = f.next ? f.next.n - f.n : 0;
+        lines += `<button type="button" class="hline" id="lineRew">${miniBack(f.back, 30)}<span class="t"><b>${esc(f.level.name)} ${badgeHTML(f.level.id)} ${pill(f.next ? `${mine[mine.length - 1]} ready` : 'Double ready')}</b>${f.next ? `<span class="bar" aria-hidden="true"><i style="width:${Math.round((100 * f.n) / f.next.n)}%"></i></span><span>${left} more friend${left === 1 ? '' : 's'} unlock${left === 1 ? 's' : ''} ${POWER_INFO[LVL_POWER[f.next.id]].name}</span>` : '<span>Every power unlocked</span>'}</span><span class="hchev" aria-hidden="true">›</span></button>`;
+      }
+    }
+    if (played >= 3 && !$('#installBox').hidden) lines += `<div class="hline plain"><img src="/icons/icon-192.png" alt="" width="30" height="30" style="border-radius:8px"><span class="t"><b>Get the app</b><span>Full screen, opens in a tap</span></span><button type="button" class="btn sm light" id="lineInstall">Install</button><button type="button" class="install-x" id="lineInstallX" aria-label="Not now" style="position:static">✕</button></div>`;
+  }
+  box.innerHTML = card; box.dataset.kind = k;
+  rows.innerHTML = (list.length ? `<div class="hrows">${list.join('')}</div>` : '') + lines +
+    (links ? `<div class="hlinks">${k === 'first' ? `<button type="button" id="linkPractice">${HI.bot}Practice first</button>` : ''}<button type="button" id="linkCode">${HI.kbd}Join with code</button></div>` : '');
+  if (k === 'confirm') wireKeepCard('now');
+  // wiring
+  const on = (id, f) => { const el = $('#' + id); if (el) el.onclick = f; };
+  on('h1Play', () => { track('first_visit_tapped', { choice: 'play_now' }); needSignIn(() => playNow('first_visit')); });
+  on('h1Friends', () => { track('first_visit_tapped', { choice: 'friends' }); needSignIn(() => createTable('first_visit')); });
+  on('nowGo', (e) => {
+    const b = e.currentTarget;
+    if (k === 'offline') openPracticeSetup();
+    else if (k === 'game') openTable(last.code, 'rejoin');
+    else if (k === 'invite') openTable(invitePeek.code, 'invite_card');
+    else if (k === 'table') createTable('home', b);
+    else playNow('home', b);
+  });
+  on('nowX', () => { clearInvite(); paintNow(); });
+  on('rowFriends', (e) => createTable('home', e.currentTarget));
+  on('rowWa', () => { track('invite_shared', { method: 'whatsapp', from: 'home' }); createTable('whatsapp'); });
+  on('rowRematch', () => { const b = $('#rematchBtn'); if (b) b.click(); });
+  on('rowPractice', () => openPracticeSetup());
+  on('rowPlayNow', (e) => playNow('home', e.currentTarget));
+  on('linkPractice', () => openPracticeSetup());
+  on('linkCode', () => $('#joinOpen').click());
+  on('lineKeep', () => openKeep('home'));
+  on('lineRew', () => { store('lc-rew-seen', '1'); track('rewards_card_tapped', { friends: homeRefs ? homeRefs.n : 0, email: true, from: 'home_line' }); showHome('you'); setTimeout(() => { const y = $('#yFriends'); if (y) y.scrollIntoView({ block: 'start', behavior: reducedMotion() ? 'auto' : 'smooth' }); }, 80); });
+  on('lineInstall', () => $('#installBtn').click());
+  on('lineInstallX', () => { $('#installX').click(); paintNow(); });
+  if (nowSeen !== k) { nowSeen = k; track('home_now_shown', { kind: k }); }
+  // a sign-up waiting for its code (the page reloaded): straight back to the code
+  if (k === 'first' && !paintNow.restored && $('#signin').hidden) {
+    paintNow.restored = true;
+    let su = null; try { su = JSON.parse(sessionStorage.getItem('lc-su') || 'null'); } catch (e) {}
+    if (su && Date.now() - su.at < 10 * 60000) openSignIn();
+  }
+}
 
 /* ---------- offline ---------- */
 let offline = false;
@@ -1021,7 +1156,7 @@ function paintMyTable() {
   st.lastElementChild.textContent = !connReady ? 'Connecting' : open ? (last.players && last.players.length ? `Open · ${last.players.length + 1} at the table` : 'Open · waiting for friends') : 'Not open yet';
   $('#newGameBox').classList.toggle('closed', !open);
   $('#createLbl').textContent = open ? 'Go to your table' : 'Open table';
-  paintLastGame();
+  paintLastGame();  paintNow();
 }
 // your last game: the people you played with most recently, one tap from a rematch
 // grey rows in the shape of what's coming, so nothing jumps when it arrives
@@ -1038,12 +1173,12 @@ async function paintLastGame() {
   if (r.ok) { lastGameSeen = !!r.list.length; store('lc-had-last', r.list.length ? '1' : ''); }
   if (!r.ok && box.querySelector('.sk-wrap')) box.innerHTML = '';
   const place = (first) => { const ng = $('#newGameBox'); ng.classList.toggle('soft', first && !(last && last.mine)); if (first) ng.before(box); else ng.after(box); };
-  if (view !== 'home' || !r.ok || !r.list.length) { if (r.ok) { box.innerHTML = ''; place(false); } return; }
+  if (view !== 'home' || !r.ok || !r.list.length) { if (r.ok) { box.innerHTML = ''; place(false); if (lastGroup) { lastGroup = null; paintNow(); } } return; }
   const top = r.list[0].last, group = r.list.filter((m) => top - m.last < 3 * 3600_000).slice(0, 5);
   const here = new Set(last && last.players ? last.players : []);
-  if (group.every((m) => here.has(m.name))) { box.innerHTML = ''; place(false); return; }
+  if (group.every((m) => here.has(m.name))) { box.innerHTML = ''; place(false); if (lastGroup) { lastGroup = null; paintNow(); } return; }
+  lastGroup = { names: group.map((m) => m.name), online: group.filter((m) => m.online).length }; setTimeout(paintNow, 0);
   place(true);
-  if (me) { $('#greet').textContent = 'Ready for a round?'; $('#greetSub').hidden = true; }
   const names = group.map((m) => m.name);
   box.innerHTML = `<section class="lastgame" aria-labelledby="lgT">
     <div class="lg-top"><h2 class="lg-h" id="lgT">Last game · ${esc(daysAgoText(top))}</h2>${group.some((m) => m.online) ? `<span style="font-size:13px;font-weight:700;color:var(--ok)">${group.filter((m) => m.online).length} online now</span>` : ''}</div>
@@ -1299,6 +1434,7 @@ async function paintRewHome() {
   const box = $('#rewHome'); if (!box) return;
   if (!me) { box.innerHTML = ''; return; }
   const f = await loadRefs(); if (!f || view !== 'home') return;
+  if (homeRefs !== f) { homeRefs = f; setTimeout(paintNow, 0); }
   const isNew = !load('lc-rew-seen'), prev = LEVELS.filter((x) => f.n >= x.n).pop(), base = prev ? prev.n : 0;
   let art, title, sub, pct = 0, dim = false, chip = '';
   const pill = (t) => `<span class="pwbtn mini">${BOLT}${t}</span>`;
@@ -1313,7 +1449,7 @@ async function paintRewHome() {
     <span class="sub">${chip}${sub}</span>${f.email ? `<span class="bar" aria-hidden="true"><i style="width:${pct}%"></i></span>` : ''}</span><span class="rw-chev" aria-hidden="true">›</span></button>`;
   $('#rewCard').onclick = () => {
     store('lc-rew-seen', '1'); track('rewards_card_tapped', { friends: f.n, email: f.email });
-    if (!f.email) { const k = $('#keep_home'); if (k) { k.scrollIntoView({ block: 'center', behavior: reducedMotion() ? 'auto' : 'smooth' }); const i = k.querySelector('.k-email,.k-code,.k-send'); if (i) setTimeout(() => i.focus(), 300); } else openKeep('rewards'); return; }
+    if (!f.email) { const k = $('#keep_now'); if (k) { k.scrollIntoView({ block: 'center', behavior: reducedMotion() ? 'auto' : 'smooth' }); const i = k.querySelector('.k-email,.k-code,.k-send'); if (i) setTimeout(() => i.focus(), 300); } else openKeep('rewards'); return; }
     showHome('you'); setTimeout(() => { const y = $('#yFriends'); if (y) y.scrollIntoView({ block: 'start', behavior: reducedMotion() ? 'auto' : 'smooth' }); }, 80);
   };
 }
@@ -1374,6 +1510,8 @@ socket.on('friendCounted', (x) => {
 });
 function maybeShowReward() {
   if (!rewardQueue.length || (G && G.status === 'playing' && view === 'game') || !$('#backSheet').hidden) return;
+  if (view === 'home' && ['game', 'invite'].includes(nowKind)) return; // a game or an invite comes first; the unlock waits
+  if (view === 'home') notePopup('unlock');
   const x = rewardQueue.shift(), l = LEVELS.find((v) => v.id === x.level.id) || LEVELS[0];
   const prevBack = (myRefs && myRefs.back) || 'classic', nxt = LEVELS.find((v) => v.n > x.n);
   // the server says whether these rewards can be collected (a confirmed email, or a test player): don't guess from how you sign in
@@ -1399,7 +1537,7 @@ function maybeShowReward() {
   const tr = $('#rwTry'); if (tr) tr.onclick = () => { $('#backSheet').hidden = true; myRefs = null; track('powers_try_practice', { from: 'unlock' }); loadRefs().then(() => openPracticeSetup()); };
   const e = $('#rwEmail'); if (e) e.onclick = () => {
     // the code box is already on screen after a round (or on Home): go there instead of a new sheet
-    const box = $('#keep_over') || $('#keep_home');
+    const box = $('#keep_over') || $('#keep_now');
     if (me && me.pending && box) { $('#backSheet').hidden = true; box.scrollIntoView({ block: 'center', behavior: reducedMotion() ? 'auto' : 'smooth' }); const f = box.querySelector('.k-code,.k-send'); if (f) setTimeout(() => f.focus(), 300); return; }
     openKeep('rewards');
   };
@@ -1422,9 +1560,9 @@ async function confirmFirst(retry) {
   store('lc-confirm', JSON.stringify({ id: r.id, at: Date.now() }));
   afterConfirm = retry; openKeep('play', { id: r.id, to: r.to }, 'code');
 }
-async function createTable(from = 'home') {
+async function createTable(from = 'home', btn) {
   closeSheets();
-  const r = await withBusy(from === 'rematch' ? null : $('#createBtn'), 'Opening…', () => send('create', { from, hadInvite: !!invitePeek }, true));
+  const r = await withBusy(btn || (from === 'rematch' ? null : $('#createBtn')), 'Opening…', () => send('create', { from, hadInvite: !!invitePeek }, true));
   if (r.busy) return false;
   if (r.ok) { clearInvite(); enterGame(r.code); return true; }
   if (r.needConfirm) { confirmFirst(() => createTable(from)); return false; }
@@ -1432,13 +1570,13 @@ async function createTable(from = 'home') {
   return false;
 }
 // Play now: a table with other players in seconds, no link needed
-async function playNow(from = 'home') {
+async function playNow(from = 'home', btn) {
   closeSheets(); $('#pnErr').textContent = '';
-  const r = await withBusy(from === 'home' ? $('#playNowBtn') : null, 'Finding…', () => send('playNow', { from }, true));
+  const r = await withBusy(btn || (from === 'home' ? $('#playNowBtn') : null), 'Finding…', () => send('playNow', { from }, true));
   if (r.busy) return false;
   if (r.ok) { enterGame(r.code); return true; }
   if (r.needConfirm) { confirmFirst(() => playNow(from)); return false; }
-  $('#pnErr').textContent = r.error || 'Couldn’t start a game. Try again.';
+  $('#pnErr').textContent = r.error || 'Couldn’t start a game. Try again.'; if (r.error) toast(r.error);
   return false;
 }
 $('#playNowBtn').onclick = () => needSignIn(() => playNow());
@@ -1517,12 +1655,12 @@ function clearInvite() { invitePeek = null; try { localStorage.removeItem('lc-in
 async function paintInvite() {
   const box = $('#inviteBox');
   let inv = null; try { inv = JSON.parse(load('lc-invite') || 'null'); } catch (e) {}
-  if (!inv || !me || offline || Date.now() - inv.at > 6 * 3600_000 || (last && last.code === inv.code)) { invitePeek = null; box.innerHTML = ''; return; }
+  if (!inv || !me || offline || Date.now() - inv.at > 6 * 3600_000 || (last && last.code === inv.code)) { const had = !!invitePeek; invitePeek = null; box.innerHTML = ''; if (had) paintNow(); return; }
   const r = await send('peek', { code: inv.code }, true);
   if (view !== 'home') return;
-  if (!r.ok || !r.exists || r.seated || r.info.full) { if (r.ok) clearInvite(); return; }
+  if (!r.ok || !r.exists || r.seated || r.info.full) { if (r.ok) { clearInvite(); paintNow(); } return; }
   const i = r.info, host = i.host || inv.host;
-  invitePeek = { code: i.code, host };
+  invitePeek = { code: i.code, host, info: i }; paintNow();
   const st = i.status === 'lobby' ? 'in the lobby' : i.status === 'playing' ? `round ${i.round} is on` : 'between rounds';
   box.innerHTML = `<section class="inv2" aria-labelledby="ivT">
     <span class="eye" id="ivT">You’re invited</span>
@@ -2088,14 +2226,27 @@ function startReadyTick() {
 let keepLater = false, keepInfo = null, keepAskedOpen = false, keepRoundAsked = '';
 function needsKeep() { return !!me && !me.tester && (me.protect === 'none' || (emailOn && me.protect === 'pin')); }
 // ask once when the app opens (not mid-game); then after every finished round until they add one
+// Pop-ups when the app opens, at most one: an unlock (it waits in its own queue) › the email ask › the powers intro.
+// None on a first visit or the day you sign up, and none when Home's Now card is a game, an invite, your waiting
+// table or the email code: those already are the one thing to do.
+let popsShown = 0;
+const signupDay = () => Date.now() - Number(load('lc-signed-up') || 0) < 864e5;
+const nowBlocks = () => ['game', 'invite', 'table', 'confirm', 'offline'].includes(nowKind);
+function popupAllowed() { return !!me && view === 'home' && !curCode && !popsShown && !signupDay() && !nowBlocks() && !$$('.sheet:not([hidden])').length; }
+function notePopup(kind) { popsShown++; document.body.dataset.pops = popsShown + ':' + kind; track('home_popup_shown', { kind, now: nowKind || null }); }
 function maybeAskOnOpen() {
-  if (me && !load('lc-pw-intro') && view === 'home' && !curCode && !keepAskedOpen) { keepAskedOpen = true; setTimeout(() => { if (view === 'home' && !$$('.sheet:not([hidden])').length) showIntro(); }, 1200); return; }
-  if (keepAskedOpen || !needsKeep() || !emailOn || view !== 'home' || curCode) return;
-  let a = { n: 0, at: 0 }; try { a = JSON.parse(load('lc-keep-asks') || '{"n":0,"at":0}'); } catch (e) {}
-  const gap = a.n < 3 ? 20 * 3600e3 : 7 * 864e5;
-  if (Date.now() - a.at < gap) return;
+  if (!me || view !== 'home' || curCode || keepAskedOpen) return;
   keepAskedOpen = true;
-  setTimeout(() => { if (view === 'home' && needsKeep() && !$$('.sheet:not([hidden])').length) { store('lc-keep-asks', JSON.stringify({ n: a.n + 1, at: Date.now() })); openKeep('open'); } }, 1200);
+  setTimeout(async () => {
+    if (!popupAllowed() || rewardQueue.length) return;
+    const st = await loadMyStats();
+    if (!popupAllowed() || rewardQueue.length) return;
+    let a = { n: 0, at: 0 }; try { a = JSON.parse(load('lc-keep-asks') || '{"n":0,"at":0}'); } catch (e) {}
+    if (needsKeep() && emailOn && st.played >= 3 && Date.now() - a.at >= 7 * 864e5) {
+      store('lc-keep-asks', JSON.stringify({ n: a.n + 1, at: Date.now() })); notePopup('email'); openKeep('open'); return;
+    }
+    if (!load('lc-pw-intro') && st.played >= 1) { notePopup('powers_intro'); showIntro(); }
+  }, 1200);
 }
 const SHIELD_IC = '<svg width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 3l7 3v5c0 4.5-3 8.5-7 10-4-1.5-7-5.5-7-10V6z"/><path d="M9 12l2 2 4-4"/></svg>';
 // your own numbers, for "Don't lose your 57 wins"
@@ -2169,7 +2320,7 @@ function wireKeepCard(where) {
   const rs = box.querySelector('.k-resend'); if (rs && rs.textContent) rs.onclick = sendNew;
   const ch = box.querySelector('.k-change'); if (ch) ch.onclick = () => openKeep(where);
 }
-function paintKeepHome() { const b = $('#keepHome'); if (!b) return; b.innerHTML = keepCardHTML('home'); wireKeepCard('home'); }
+function paintKeepHome() { const b = $('#keepHome'); if (b) b.innerHTML = ''; } // Home A: the Now card holds the code box, a slim line holds the ask
 function maybeAskAfterRound() {
   if (!G || G.practice || G.admin || G.status !== 'over' || !needsKeep() || !G.order.includes(G.me)) return;
   const k = G.code + ':' + G.round; if (keepRoundAsked === k) return; keepRoundAsked = k;
@@ -2954,7 +3105,7 @@ function whenText(t) {
 }
 function paintFbDots() {
   const on = fbUnread > 0;
-  $('#fbBtn').hidden = !me; $('#fbDot').hidden = !on; $('#menuFbDot').hidden = !on;
+  $('#fbBtn').hidden = true; $('#fbDot').hidden = !on; $('#menuFbDot').hidden = !on;
   $('#youDot').hidden = !(on || needsKeep() || load('lc-rew-new') === '1');
   const md = $('#menuBtnDot'); if (md) md.hidden = !on;
   $('#fbBtn').setAttribute('aria-label', on ? `Feedback, ${fbUnread} new repl${fbUnread === 1 ? 'y' : 'ies'}` : 'Feedback');
