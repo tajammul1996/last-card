@@ -58,6 +58,27 @@ function handoff(req, res, which) {
 // A versioned address never changes, so phones keep it for a year and skip asking again on every open.
 let esbuild = null; try { esbuild = require('esbuild'); } catch (e) {}
 const ASSETS = new Map(); // '/app.js' -> { body, mtime }
+// Text goes out compressed (brotli, else gzip): on a phone network the first visit is about a quarter of the bytes.
+const zlib = require('zlib');
+const ZCACHE = new Map(); // key -> { br, gz } for bodies that don't change per request
+function compressed(body, key) {
+  if (key && ZCACHE.has(key)) return ZCACHE.get(key);
+  const z = { br: zlib.brotliCompressSync(body, { params: { [zlib.constants.BROTLI_PARAM_QUALITY]: key ? 11 : 5, [zlib.constants.BROTLI_PARAM_SIZE_HINT]: body.length } }), gz: zlib.gzipSync(body, { level: key ? 9 : 6 }) };
+  if (key) { if (ZCACHE.size > 50) ZCACHE.clear(); ZCACHE.set(key, z); }
+  return z;
+}
+function sendText(req, res, headers, body, key) {
+  body = Buffer.isBuffer(body) ? body : Buffer.from(String(body));
+  const ae = String(req.headers['accept-encoding'] || '');
+  const h = { ...headers, vary: 'Accept-Encoding' };
+  if (body.length > 1024 && /\b(br|gzip)\b/.test(ae)) {
+    const z = compressed(body, key);
+    if (/\bbr\b/.test(ae)) { h['content-encoding'] = 'br'; body = z.br; } else { h['content-encoding'] = 'gzip'; body = z.gz; }
+  }
+  h['content-length'] = body.length;
+  res.writeHead(200, h);
+  return res.end(req.method === 'HEAD' ? undefined : body);
+}
 function asset(file) {
   const full = path.join(PUBLIC, file);
   let st; try { st = fs.statSync(full); } catch (e) { return null; }
@@ -72,6 +93,7 @@ function asset(file) {
 }
 for (const f of ['/app.js', '/engine.js', '/move.js']) asset(f);
 // index.html with this build's version on every script address
+function indexMtime() { try { return fs.statSync(path.join(PUBLIC, 'index.html')).mtimeMs; } catch (e) { return 0; } }
 function indexHtml() {
   return fs.readFileSync(path.join(PUBLIC, 'index.html'), 'utf8').replace(/__V__/g, BUILD);
 }
@@ -88,21 +110,22 @@ const server = http.createServer((req, res) => {
   if (!full.startsWith(PUBLIC)) { res.writeHead(403); return res.end(); }
   if (file === '/index.html') {
     let html; try { html = indexHtml(); } catch (e) { res.writeHead(500); return res.end(); }
-    res.writeHead(200, { 'content-type': TYPES['.html'], 'cache-control': 'no-cache' });
-    return res.end(html);
+    return sendText(req, res, { 'content-type': TYPES['.html'], 'cache-control': 'no-cache' }, html, 'index:' + indexMtime());
   }
   if (ASSETS.has(file)) {
     const body = asset(file);
     if (body) {
       const fresh = url.searchParams.get('v') === BUILD;
-      res.writeHead(200, { 'content-type': TYPES['.js'], 'cache-control': fresh ? 'public, max-age=31536000, immutable' : 'no-cache' });
-      return res.end(body);
+      return sendText(req, res, { 'content-type': TYPES['.js'], 'cache-control': fresh ? 'public, max-age=31536000, immutable' : 'no-cache' }, body, file + ':' + ASSETS.get(file).mtime);
     }
   }
   fs.readFile(full, (err, data) => {
     if (err) { res.writeHead(404, { 'content-type': 'text/plain' }); return res.end('Not found'); }
     const extra = file === '/sw.js' ? { 'service-worker-allowed': '/' } : {};
-    res.writeHead(200, { 'content-type': TYPES[path.extname(full)] || 'application/octet-stream', 'cache-control': /^\/icons\//.test(file) ? 'public, max-age=86400' : 'no-cache', ...extra });
+    const type = TYPES[path.extname(full)] || 'application/octet-stream';
+    const head = { 'content-type': type, 'cache-control': /^\/icons\//.test(file) ? 'public, max-age=86400' : 'no-cache', ...extra };
+    if (/^(text\/|image\/svg|application\/(json|manifest))/.test(type)) return sendText(req, res, head, data, file + ':' + data.length);
+    res.writeHead(200, head);
     res.end(data);
   });
 });
@@ -121,8 +144,7 @@ async function servePersonal(req, res, url) {
       + `<meta property="og:image" content="https://${escAttr(host)}/og.png"><meta property="og:image:width" content="1200"><meta property="og:image:height" content="630">`
       + `<meta property="og:url" content="https://${escAttr(host)}${escAttr(url.pathname)}"><meta property="og:type" content="website"><meta name="twitter:card" content="summary_large_image">`;
     const out = html.replace(/<!-- og -->[\s\S]*?<!-- \/og -->/, '<!-- og -->' + tags + '<!-- /og -->').replace(/<title>[^<]*<\/title>/, `<title>${escAttr(title)}</title>`);
-    res.writeHead(200, { 'content-type': 'text/html; charset=utf-8', 'cache-control': 'no-cache' });
-    res.end(out);
+    sendText(req, res, { 'content-type': 'text/html; charset=utf-8', 'cache-control': 'no-cache' }, out);
   }).catch(() => { res.writeHead(500); res.end(); });
 }
 const QRCode = require('qrcode');

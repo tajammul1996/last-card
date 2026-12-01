@@ -32,6 +32,7 @@ let admData = null, admTimer = null, admTab = 'tables', adminWatching = null; //
 let view = 'home', curCode = null, G = null, boardFrom = 'home', boardGame = 'all', boardPeriod = 'week';
 let armedCall = false, seenV = -1, lastTopV = -1, pendingWild = null, scrollToPlayable = false;
 let chatMsgs = [], unread = 0, afterSignIn = null, recorded = null, authJoinLabel = '', myRefs = null;
+let welcomeName = ''; // a brand-new player: Home says Welcome until their first game
 // offline the Socket.IO script may be missing: a stand-in keeps the app (and practice) working
 const socket = typeof io === 'function' ? io({ transports: ['websocket', 'polling'] }) : { connected: false, on() {}, emit() {}, timeout() { return this; } };
 
@@ -115,14 +116,28 @@ function toastSpot() {
   if (tb) { const r = tb.getBoundingClientRect(); box.style.top = 'auto'; box.style.bottom = Math.max(12, window.innerHeight - r.top + 10) + 'px'; }
   else { box.style.top = ''; box.style.bottom = ''; }
 }
+// with the keyboard up (the visible part of the page shrinks), the field and the sheet's main button stay in view
+function keepFieldInView() {
+  const a = document.activeElement; if (!a || !/^(INPUT|TEXTAREA)$/.test(a.tagName)) return;
+  const card = a.closest('.sheet-card'); if (!card) return;
+  const vv = window.visualViewport, vh = vv ? vv.height : window.innerHeight;
+  card.style.maxHeight = Math.round(vh - 8) + 'px';
+  const go = card.querySelector('.btn.gold:not([hidden]), button[type=submit]:not([hidden])');
+  const target = go && go.compareDocumentPosition(a) & Node.DOCUMENT_POSITION_PRECEDING ? go : a;
+  try { target.scrollIntoView({ block: 'end', behavior: 'auto' }); a.scrollIntoView({ block: 'nearest', behavior: 'auto' }); } catch (e) {}
+}
+if (window.visualViewport) window.visualViewport.addEventListener('resize', () => setTimeout(keepFieldInView, 50));
+window.addEventListener('resize', () => setTimeout(keepFieldInView, 50));
+document.addEventListener('focusin', (e) => { if (e.target.closest && e.target.closest('.sheet-card')) setTimeout(keepFieldInView, 350); });
+document.addEventListener('focusout', (e) => { const c = e.target.closest && e.target.closest('.sheet-card'); if (c) setTimeout(() => { if (!c.contains(document.activeElement)) c.style.maxHeight = ''; }, 200); });
 // any sheet opening or closing moves toasts out of its way
 try { new MutationObserver(() => toastSpot()).observe(document.body, { subtree: true, attributes: true, attributeFilter: ['hidden'] }); } catch (e) {}
 function toast(msg, kind, html) {
   const el = document.createElement('div'); el.className = 'toast ' + (kind || '');
   if (html) el.innerHTML = html; else el.textContent = msg;
   const box = $('#toasts'); toastSpot(); box.appendChild(el);
-  while (box.children.length > (view === 'game' ? 2 : 3)) box.firstChild.remove();
-  setTimeout(() => el.remove(), kind === 'admalert' || kind === 'fbreply' ? 9000 : kind === 'win' ? 4200 : kind === 'chatmsg' ? 4000 : 2800);
+  while (box.children.length > (view === 'game' ? 1 : 3)) box.firstChild.remove();
+  setTimeout(() => el.remove(), kind === 'admalert' || kind === 'fbreply' ? 9000 : kind === 'away' ? 7000 : kind === 'win' ? 4200 : kind === 'chatmsg' ? 4000 : 2800);
 }
 const SHAPE = { b: '<circle cx="6" cy="6" r="5"/>', r: '<path d="M6 .5 11.5 6 6 11.5.5 6z"/>', y: '<path d="M6 1 11.5 11H.5z"/>', g: '<rect x="1" y="1" width="10" height="10" rx="1.5"/>' };
 const shapeSVG = (col) => (SHAPE[col] ? `<svg class="sh" viewBox="0 0 12 12" aria-hidden="true">${SHAPE[col]}</svg>` : '');
@@ -130,7 +145,7 @@ function cardHTML(c, o) {
   o = o || {};
   const col = cc(c), v = cv(c), wild = col === 'w', lab = label(c), tag = o.tag || 'div', ul = v === '6' || v === '9' ? ' ul' : '';
   const mid = wild ? (v === 'F' ? '+4' : '') : lab;
-  return `<${tag} class="card ${o.cls || ''}${col === 'y' ? ' inky' : ''}" style="--w:${typeof o.w === 'string' ? o.w : (o.w || 64) + 'px'};--c:${CVAR[col]}" ${o.attrs || ''} aria-label="${esc(o.aria || cardName(c))}"><span class="face"><span class="ring ${wild ? 'ring-wild' : ''}"></span><span class="mid${wild ? ' mid-wild' : ''}${ul}">${esc(mid)}</span>${wild && v !== 'F' ? '<span class="corner tl"><i class="wdot"></i></span><span class="corner br"><i class="wdot"></i></span>' : `<span class="corner tl"><span class="${ul.trim()}">${esc(lab)}</span>${shapeSVG(col)}</span><span class="corner br${ul}">${esc(lab)}</span>`}</span></${tag}>`;
+  return `<${tag} class="card ${o.cls || ''}${col === 'y' ? ' inky' : ''}"${tag === 'div' ? ' role="img"' : ''} style="--w:${typeof o.w === 'string' ? o.w : (o.w || 64) + 'px'};--c:${CVAR[col]}" ${o.attrs || ''} aria-label="${esc(o.aria || cardName(c))}"><span class="face"><span class="ring ${wild ? 'ring-wild' : ''}"></span><span class="mid${wild ? ' mid-wild' : ''}${ul}">${esc(mid)}</span>${wild && v !== 'F' ? '<span class="corner tl"><i class="wdot"></i></span><span class="corner br"><i class="wdot"></i></span>' : `<span class="corner tl"><span class="${ul.trim()}">${esc(lab)}</span>${shapeSVG(col)}</span><span class="corner br${ul}">${esc(lab)}</span>`}</span></${tag}>`;
 }
 function backHTML(w, cls, kind) {
   const ww = typeof w === 'string' ? w : w + 'px';
@@ -256,6 +271,7 @@ async function withBusy(btn, verb, fn) {
 const SHEETS = ['backSheet', 'signin', 'picker', 'menu', 'rules', 'howto', 'practice', 'iosInstall', 'leaveSheet', 'joinSheet', 'startSheet', 'inviteSheet', 'keepSheet', 'admThread'];
 function closeSheets(except) { for (const id of SHEETS) if (id !== except) $('#' + id).hidden = true; $('#reactPop').hidden = true; }
 function show(v) {
+  if (v === 'game') welcomeName = '';
   if (v !== 'game' && practice) endPractice();
   if (v !== 'game' && adminWatching) adminLeave();
   if (v !== 'game' && idleTimer) { clearInterval(idleTimer); idleTimer = null; $('#idleWarn').hidden = true; }
@@ -386,6 +402,15 @@ function renderAuth() {
   } else if (authStep === 'back' || authStep === 'reset') {
     const i = authInfo || {}, reset = authStep === 'reset';
     const stats = [i.wins ? `${i.wins} win${i.wins === 1 ? '' : 's'}` : '', i.last ? `last played ${daysAgo(i.last)}` : ''].filter(Boolean).join(' · ');
+    if (!reset && i.lockedUntil > Date.now()) {
+      const at = new Date(i.lockedUntil).toLocaleTimeString([], { hour: 'numeric', minute: '2-digit' });
+      body.innerHTML = `<div class="who-big">${avatarFor(key, authName, { size: 'lg' })}<div><h3>PIN locked for now</h3><p>Too many wrong PINs for ${nm}. You can try again at ${esc(at)}.</p></div></div>
+        <button type="button" class="btn gold block" id="siForgot" style="min-height:52px">Ask the admin to reset my PIN</button>
+        <p class="note" style="margin:0">They’ll reset it, then you pick a new PIN here. Your wins stay safe.</p><div id="siHelp"></div>
+        <div class="auth-links"><button type="button" class="linkbtn muted" id="siOther">Not ${nm}? Use a different name</button></div>`;
+      go.hidden = true;
+      return;
+    }
     body.innerHTML = `<div class="who-big">${avatarFor(key, authName, { size: 'lg' })}<div><h3>Welcome back, ${nm}</h3>${stats ? `<p>${esc(stats)}</p>` : ''}</div></div>
       <label class="fld" for="siPin">${reset ? 'Choose a new 4-digit PIN' : 'Your 4-digit PIN'}
         <input id="siPin" class="inp pin-inp" maxlength="4" inputmode="numeric" pattern="[0-9]*" autocomplete="${reset ? 'new-password' : 'current-password'}" placeholder="••••" type="password">
@@ -424,13 +449,16 @@ function codeClock() {
   tick(); codeTick = setInterval(tick, 1000);
 }
 // a sign-up waiting for its code survives a reload (the invite stays too): 10 minutes, like the code
-function saveSignup() { try { sessionStorage.setItem('lc-su', JSON.stringify({ name: authName, info: authInfo, at: Date.now() })); } catch (e) {} }
+let authIntent = ''; // what a signed-out player tapped (play_now / friends), kept with a sign-up in progress
+const INTENTS = { play_now: () => playNow('first_visit'), friends: () => createTable('first_visit') };
+function saveSignup() { try { sessionStorage.setItem('lc-su', JSON.stringify({ name: authName, info: authInfo, at: Date.now(), intent: authIntent || '' })); } catch (e) {} }
 function dropSignup() { try { sessionStorage.removeItem('lc-su'); } catch (e) {} }
 function restoreSignup() {
   if (me || !emailOn) return false;
   let x = null; try { x = JSON.parse(sessionStorage.getItem('lc-su') || 'null'); } catch (e) {}
   if (!x || !x.info || Date.now() - x.at > 10 * 60000) { dropSignup(); return false; }
   authName = x.name; authInfo = x.info; authEmail = x.info.email || ''; authStep = 'code';
+  if (x.intent && INTENTS[x.intent] && !afterSignIn) { authIntent = x.intent; afterSignIn = INTENTS[x.intent]; }
   return true;
 }
 function setHint(kind, text) {
@@ -450,6 +478,7 @@ async function liveCheck() {
   const seq = ++checkSeq, step = authStep;
   const r = await send('checkName', { name }, true);
   if (seq !== checkSeq || !r.ok || authStep !== step) return;
+  if (!r.valid && name.length < 3 && !/\s/.test(name)) { setHint('', '3+ letters or numbers, no spaces.'); return; } // still typing
   if (!r.valid) { setHint('bad', r.error); if (r.fix) { $('#siFix').innerHTML = `<button type="button" class="fixchip" data-fix="${esc(r.fix)}">Use @${esc(r.fix)}</button>`; } }
   else if (step === 'signin') setHint(r.available ? 'bad' : 'ok', r.available ? `No player called @${r.name} yet.` : `Welcome back, ${r.name}.`);
   else if (r.available) setHint('ok', signup ? `@${r.name} is free` : `@${r.name} is free. Continue to start playing.`);
@@ -540,7 +569,10 @@ function finishSignIn(r) {
   me = { name: r.name, key: r.key, slug: r.slug, protect: r.protect, pending: r.pending || null, admin: !!r.admin, tester: !!r.tester }; myRefs = null; store('lc-ref', ''); session = r.session; store('lc-session', session); store('lc-nick', r.name); last = r.last || last; saveMe();
   rememberName(r.name); resetAuth(); dropSignup(); loadFb(); phWho();
   $('#signin').hidden = true;
-  toast(r.created ? (emailOn ? `Welcome, ${r.name}! @${r.name} is yours.` : `Welcome, ${r.name}! After a round, add your email to keep your wins.`) : r.newPin ? `New PIN saved. Welcome back, ${r.name}!` : `Signed in as ${r.name}`);
+  // a new player: the next screen says welcome (Home's greeting, or "You're in" at a table), so no toast on top of it
+  if (r.created) welcomeName = r.name;
+  else toast(r.newPin ? `New PIN saved. Welcome back, ${r.name}!` : `Signed in as ${r.name}`);
+  authIntent = '';
   const then = afterSignIn; afterSignIn = null;
   if (then) then(); else rerender();
   if (!r.created) maybeAskOnOpen();
@@ -582,7 +614,7 @@ $('#siAfter').addEventListener('click', (e) => {
   if (e.target.closest('#siSignUp')) { authStep = 'name'; authName = ''; renderAuth(); setTimeout(() => $('#siName').focus(), 30); }
 });
 function openSignIn(then) {
-  afterSignIn = then || null; authJoinLabel = '';
+  afterSignIn = then || null; authJoinLabel = ''; authIntent = '';
   closeSheets();
   if (!$('#signin').contains($('#siForm'))) $('#siTitle').after($('#siForm'));
   if (me) {
@@ -618,6 +650,8 @@ $('#siForm').addEventListener('submit', async (e) => {
   const r = await withBusy($('#siGo'), 'Signing in…', () => send('login', { name: authName, pin, mode: authStep === 'new' ? 'new' : authStep === 'reset' ? 'reset' : 'back', known: knownNames().filter((k) => k.name.toLowerCase() !== authName.toLowerCase()).length }, true));
   if (!r.ok) {
     if (r.taken) { authStep = 'name'; renderAuth(); setHint('bad', r.error); return; }
+    // locked after too many wrong PINs: stop the guessing and offer the way back in
+    if (/Too many wrong PINs/.test(r.error || '')) { authInfo = { ...(authInfo || {}), lockedUntil: Date.now() + 10 * 60000 }; renderAuth(); return; }
     err.textContent = r.error || 'Couldn’t sign in. Try again.';
     const p = $('#siPin'); if (p) { p.value = ''; p.focus(); }
     return;
@@ -692,6 +726,7 @@ window.addEventListener('error', (e) => { track('client_error', { message: Strin
 
 /* ---------- connection ---------- */
 socket.on('connect', async () => {
+  offSince = 0; setTimeout(() => { if (view === 'game' && G) { render(); awayNote(); } }, 900);
   everConnected = true; heard(); connPaint();
   const r = await send('hello', { token, session, installed: isStandalone() }, true);
   if (r.build) { if (!build) build = (window.LC_V && window.LC_V !== '__V__' ? window.LC_V : '') || r.build; noteServerBuild(r.build); } // an older saved copy of the app updates itself
@@ -706,11 +741,26 @@ socket.on('connect', async () => {
   else if (!practice) route();
   maybeAskOnOpen();
 });
-socket.on('disconnect', () => { connReady = false; setTimeout(connPaint, 1600); });
+socket.on('disconnect', () => { connReady = false; offSince = Date.now(); logAtOff = G && !G.practice ? { code: curCode, n: (G.log || []).length, round: G.round } : null; setTimeout(connPaint, 1600); });
 /* One bar at the top for connection trouble, never over your cards:
    weak (a move is taking over 3 s, or nothing heard from the server for 15 s), offline (reconnecting), back online.
    Before the first connection it says the connection is slow after 4 s. */
-let everConnected = false, lastHeard = Date.now(), connShown = '', connBackT = null;
+let everConnected = false, lastHeard = Date.now(), connShown = '', connBackT = null, offSince = 0, logAtOff = null;
+// your turn while the connection is down: the server holds it HOLD_S after you dropped, then skips you
+const HOLD_S = 30;
+function heldNow() {
+  if (!G || G.practice || G.status !== 'playing' || G.order[G.turn] !== G.me || view !== 'game') return null;
+  if (socket.connected || !offSince) return null;
+  return { left: Math.max(0, HOLD_S - Math.floor((Date.now() - offSince) / 1000)) };
+}
+// back online: say what happened at the table while you were gone (skips have their own sheet)
+function awayNote() {
+  const a = logAtOff; logAtOff = null;
+  if (!a || !G || a.code !== curCode || G.round !== a.round || G.missed) return;
+  const fresh = (G.log || []).slice(a.n).map((l) => fmt(l.msg)).filter(Boolean).slice(-2);
+  if (!fresh.length) return;
+  toast('While you were away: ' + fresh.join(' · ') + (G.order[G.turn] === G.me ? '. Your turn.' : '.'), 'away');
+}
 const waits = new Set();
 function heard() { lastHeard = Date.now(); }
 function netWait(d, tk) { if (d > 0) { const t = { at: Date.now() }; waits.add(t); return t; } waits.delete(tk); heard(); connPaint(); }
@@ -731,15 +781,24 @@ function connPaint() {
     else el.hidden = true;
     return;
   }
-  setConn(st, st === 'weak' ? (view === 'game' && G && G.status === 'playing' ? 'Weak signal · we’ll hold your turn' : 'Weak signal · this may be slow') : st === 'off' ? 'Offline · reconnecting…' : 'Slow connection · still connecting');
+  setConn(st, st === 'weak' ? (view === 'game' && G && G.status === 'playing' ? 'Weak signal · your move may be slow' : 'Weak signal · this may be slow') : st === 'off' ? 'Offline · reconnecting…' : 'Slow connection · still connecting');
 }
 function setConn(kind, text) {
   const el = $('#conn');
   el.className = 'cn-' + kind; el.hidden = false;
+  // at the table the bar sits under the header, so the menu and chat stay in reach
+  const hd = view === 'game' && !isWide() && $('#menuBtn');
+  el.style.top = hd ? Math.round(hd.getBoundingClientRect().bottom + 8) + 'px' : '';
   el.innerHTML = `${kind === 'back' ? '<svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="3" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M5 12.5l4.5 4.5L19 7.5"/></svg>' : kind === 'weak' ? '<svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.6" stroke-linecap="round" aria-hidden="true"><path d="M4 20v-3M9 20v-6"/><path d="M14 20v-9M19 20V8" opacity=".3"/></svg>' : '<i class="spin" aria-hidden="true"></i>'}<span>${esc(text)}</span>${kind === 'off' || kind === 'slow' ? '<button type="button" id="connRetry">Retry</button>' : ''}`;
   const b = $('#connRetry'); if (b) b.onclick = () => { if (socket.disconnect) { socket.disconnect(); socket.connect(); } else location.reload(); };
 }
-setInterval(connPaint, 1000);
+setInterval(() => {
+  connPaint();
+  const h = heldNow(), was = !!document.querySelector('#gMain.held');
+  if (!!h !== was && view === 'game' && G) render();
+  else if (h) { const e = $('#heldSec'); if (e) e.textContent = h.left; const t = $('#heldHint'); if (t) t.textContent = heldHint(h); }
+}, 1000);
+const heldHint = (h) => h.left > 0 ? `Reconnecting… Get back within ${h.left} s and nothing is lost.` : 'Reconnecting… The table may have skipped you; your cards are safe.';
 socket.on('connect_error', () => {
   if (ready) return;
   $('#homeNote').textContent = 'Waking up the game server. This can take up to a minute the first time.';
@@ -805,7 +864,9 @@ socket.on('presence', (m) => {
   const text = m.type === 'joined' ? (m.status === 'playing' ? `${m.name} is watching · dealt in next round` : `${m.name} joined the table${m.status === 'lobby' ? '' : ' · dealt in next round'}`) : `${m.name} left the table`;
   chatMsgs.push({ sys: true, text, at: Date.now() }); if (chatMsgs.length > 60) chatMsgs.shift();
   renderChat();
-  if (view === 'game') { toast(text, m.type === 'joined' ? 'win' : ''); if (m.type === 'joined') Snd.play('chat'); }
+  // the chat keeps the line; a toast only when it's news (not computer seats filling a Play now table, not mid-deal)
+  const quiet = m.type === 'joined' && G && (G.pn || (G.status === 'playing' && Date.now() - (dealtAt || 0) < 6000));
+  if (view === 'game' && !quiet) { toast(text, m.type === 'joined' ? 'win' : ''); if (m.type === 'joined') Snd.play('chat'); }
 });
 socket.on('chatHistory', (m) => { if (!m) return; latestChat[m.code] = m.list; if (m.code === curCode) { chatMsgs = Array.isArray(m.list) ? m.list.slice(-60) : []; renderChat(); } });
 socket.on('chat', (m) => {
@@ -898,7 +959,7 @@ function showHome(tab) {
   $('#homePlay').hidden = homeTab !== 'play'; $('#homeYou').hidden = homeTab !== 'you';
   if (homeTab === 'you') paintYou();
   const ab = $('#acctBtn');
-  if (me) { ab.className = 'acct'; ab.innerHTML = avatarFor(me.name.toLowerCase(), me.name) + esc(me.name); ab.setAttribute('aria-label', 'Your account, ' + me.name); }
+  if (me) { ab.className = 'acct'; ab.innerHTML = `<span aria-hidden="true">${avatarFor(me.name.toLowerCase(), me.name)}</span>` + esc(me.name) + '<span class="sr">, your account</span>'; ab.removeAttribute('aria-label'); }
   else { ab.className = 'acct out'; ab.textContent = 'Sign in'; ab.removeAttribute('aria-label'); }
   const hadGame = lastGameSeen || load('lc-had-last') === '1' || (last && !last.mine);
   $('#home').classList.toggle('out', !me);
@@ -974,7 +1035,7 @@ function paintNow() {
   if (me && !myStats) loadMyStats().then(() => { if (view === 'home') paintNow(); });
   const gw = $('#greet').parentElement;
   gw.hidden = !(k === 'play' && me);
-  if (me) { $('#greet').textContent = `Hi ${me.name}`; $('#greetSub').textContent = ''; }
+  if (me) { $('#greet').textContent = welcomeName === me.name ? `Welcome, ${me.name}` : `Hi ${me.name}`; $('#greetSub').textContent = welcomeName === me.name ? `@${me.name} is yours.` : ''; $('#greetSub').hidden = welcomeName !== me.name; }
   let card = '', list = [], lines = '', links = true;
   if (k === 'first') {
     const fan = [['r7', 40, 18, -12], ['wW', 112, 2, 0], ['b2', 190, 18, 12]].map(([c, x, y, r]) => `<span style="position:absolute;left:${x}px;top:${y}px;transform:rotate(${r}deg)">${cardHTML(c, { w: 72 })}</span>`).join('');
@@ -1046,8 +1107,8 @@ function paintNow() {
   if (k === 'confirm') wireKeepCard('now');
   // wiring
   const on = (id, f) => { const el = $('#' + id); if (el) el.onclick = f; };
-  on('h1Play', () => { track('first_visit_tapped', { choice: 'play_now' }); needSignIn(() => playNow('first_visit')); });
-  on('h1Friends', () => { track('first_visit_tapped', { choice: 'friends' }); needSignIn(() => createTable('first_visit')); });
+  on('h1Play', () => { track('first_visit_tapped', { choice: 'play_now' }); needSignIn(INTENTS.play_now); authIntent = 'play_now'; });
+  on('h1Friends', () => { track('first_visit_tapped', { choice: 'friends' }); needSignIn(INTENTS.friends); authIntent = 'friends'; });
   on('nowGo', (e) => {
     const b = e.currentTarget;
     if (k === 'offline') openPracticeSetup();
@@ -2021,14 +2082,15 @@ function onState(s) {
   const fx = sameRound ? fxFrom(prev) : null;
   const from = fx && fx.played ? playedFromRect(fx.by) : null;
   fxFlying = !!from && !reducedMotion();
-  if (prev && prev.status === 'playing' && G.status === 'over') { if (G.winner === G.me) { Snd.play('win'); confetti(90); } else { Snd.play('roundover'); confetti(40); } }
+  if (G.status === 'playing' && (!prev || prev.status !== 'playing' || prev.round !== G.round)) { dealtAt = Date.now(); $$('#toasts .toast.win').forEach((t) => t.remove()); } // a fresh deal clears "joined" toasts
+  if (prev && prev.status === 'playing' && G.status === 'over' && G.order.includes(G.me)) { if (G.winner === G.me) { Snd.play('win'); confetti(90); } else { Snd.play('roundover'); confetti(40); } }
   render();
   fxFlying = false;
   if (fx && view === 'game') runFx(fx, from);
   maybeMissed();
 }
 // back after losing signal and being skipped: say so once, and that your cards are safe
-let missedShown = '';
+let missedShown = '', dealtAt = 0;
 function maybeMissed() {
   const m = G && G.missed; if (!m || view !== 'game' || G.practice) return;
   const k = curCode + ':' + m.away; if (missedShown === k) return; missedShown = k;
@@ -2267,7 +2329,7 @@ function keepCardHTML(where, won) {
     return `<section class="keep2" id="keep_${where}" aria-labelledby="kt_${where}"><div class="k-top">${SHIELD_IC}<div><b id="kt_${where}">Confirm your email</b><p>${c ? `Type the code we sent to ${esc(me.pending)}.` : `We’ll send a code to ${esc(me.pending)}.`} It keeps @${esc(me.name)} yours on any phone.</p></div></div>
       ${c ? `<input class="inp pin-inp k-code" maxlength="6" inputmode="numeric" pattern="[0-9]*" autocomplete="one-time-code" placeholder="••••••" aria-label="6-digit code">` : `<button class="btn gold block k-send" style="min-height:52px">Send me the code</button>`}
       <p class="err k-err" role="alert"></p>
-      <div class="k-links"><button class="linkbtn k-resend">${c ? 'Send a new code' : ''}</button><button class="linkbtn muted k-change">Change email</button></div></section>`;
+      <div class="k-links">${c ? '<button class="linkbtn k-resend">Send a new code</button>' : '<span></span>'}<button class="linkbtn muted k-change">Change email</button></div></section>`;
   }
   if (!needsKeep() || !emailOn) return '';
   const title = won ? 'Keep this win safe' : `Keep @${esc(me.name)} yours`;
@@ -2324,7 +2386,14 @@ function paintKeepHome() { const b = $('#keepHome'); if (b) b.innerHTML = ''; } 
 function maybeAskAfterRound() {
   if (!G || G.practice || G.admin || G.status !== 'over' || !needsKeep() || !G.order.includes(G.me)) return;
   const k = G.code + ':' + G.round; if (keepRoundAsked === k) return; keepRoundAsked = k;
-  setTimeout(() => { if (G && G.status === 'over' && needsKeep() && $('#keepSheet').hidden) openKeep('round_over'); }, 1600);
+  // the sheet pops up after a round only once you've played 3 rounds, and then once a week at most;
+  // the rest of the time the ask is the small card on the result and the line on Home
+  const last = Number(load('lc-keep-round-at') || 0);
+  if (Date.now() - last < 7 * 864e5) return;
+  loadMyStats().then((st) => {
+    if (!st || st.played < 3) return;
+    setTimeout(() => { if (G && G.status === 'over' && needsKeep() && $('#keepSheet').hidden) { store('lc-keep-round-at', String(Date.now())); openKeep('round_over'); } }, 1600);
+  });
 }
 function openKeep(from, preset, startStep) {
   track('keep_shown', { from, method: emailOn ? 'email' : 'pin' });
@@ -2415,7 +2484,7 @@ function watchPanelHTML() {
   const others = watchers().filter((p) => p.id !== G.me).map((p) => p.name);
   return `<section class="watch-panel" aria-label="You’re watching">
     <div class="wtop"><span class="pill" role="status"><svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M2 12s3.6-7 10-7 10 7 10 7-3.6 7-10 7S2 12 2 12z"/><circle cx="12" cy="12" r="3"/></svg>Watching</span>${others.length ? `<span class="note">with ${esc(listNames(others.slice(0, 3)))}</span>` : ''}</div>
-    <p>You’re dealt in when this round ends. You can see the table and chat, but not anyone’s cards.</p>
+    <p>You’re in${me ? ', ' + esc(me.name) : ''}. You’re dealt in when this round ends. Meanwhile you can watch and chat, but not see anyone’s cards.</p>
     <div class="row2"><button class="btn light" id="wpChat">Say hi in chat</button><button class="btn" id="wpLeave">Leave table</button></div>
   </section>`;
 }
@@ -2514,6 +2583,7 @@ function lastMoveText() {
 // Phone table: name tags for everyone else in play order, the piles, one turn box, your hand, two buttons.
 function skipLeft() { return G && G.skipAt ? Math.max(0, Math.ceil((G.skipAt + G.clockSkew - Date.now()) / 1000)) : 0; }
 function seatsHTML() {
+  if (!isWide() && G.order.length >= 5) return stripHTML();
   const n = G.order.length, playing = G.status === 'playing', curU = G.order[G.turn], step = G.dir === -1 ? -1 : 1;
   const mi = G.order.indexOf(G.me), from = mi >= 0 ? mi : mod(G.turn - step, n);
   const others = []; for (let i = 1; i <= n; i++) { const u = G.order[mod(from + i * step, n)]; if (u !== G.me && !others.includes(u)) others.push(u); }
@@ -2544,6 +2614,23 @@ function seatsHTML() {
     <ol class="t2-grid ${cols} ${flipRing ? 'flip' : ''}">${tags}</ol>
   </section>`;
 }
+function stripHTML() {
+  const n = G.order.length, playing = G.status === 'playing', step = G.dir === -1 ? -1 : 1;
+  const start = playing ? G.turn : Math.max(0, G.order.indexOf(G.me));
+  const curU = playing ? G.order[G.turn] : null, nextU = playing ? G.order[mod(G.turn + step, n)] : null, lp = lastPower();
+  const row = []; for (let i = 0; i < n; i++) { const u = G.order[mod(start + i * step, n)]; if (u !== G.me) row.push(u); }
+  const chips = row.map((u) => {
+    const c = count(u), off = !isOnline(u) && !G.practice, cur = u === curU, nx = u === nextU, glow = lp && lp.u === u;
+    const named = cur || nx;
+    const sub = cur ? (off ? 'offline' : '<span class="think" aria-hidden="true"><i></i><i></i><i></i></span>') : nx ? 'next' : '';
+    return `<li class="t2-chip ${cur ? 'cur' : ''} ${nx ? 'nx' : ''} ${off ? 'off' : ''} ${glow ? 'pwglow' : ''}" data-u="${esc(u)}" aria-label="${esc(nameOf(u))}, ${c} card${c === 1 ? '' : 's'}${cur ? ', playing now' : nx ? ', next' : ''}${off ? ', offline' : ''}"${cur ? ' aria-current="true"' : ''}>
+      <span class="qavw">${av(u, '', true)}<span class="qct ${c === 1 ? 'one' : ''}" aria-hidden="true">${c}</span></span>${named ? `<span class="t2-who"><b>${esc(nameOf(u))}</b><span class="t2-sub">${sub}</span></span>` : ''}</li>`;
+  }).join('');
+  return `<section class="t2-seats strip" aria-label="Seats, in play order">
+    <div class="t2-lbl"><span>Play order · ${n} players</span></div>
+    <ol class="t2-strip" id="seatStrip" tabindex="0" aria-label="Players, in play order">${chips}</ol>
+  </section>`;
+}
 // the newest log line, if it says you were caught without calling Last card
 function caughtNow() {
   const lg = (G.log || []).slice(-1)[0];
@@ -2572,12 +2659,15 @@ function turnBoxText(myTurn, seated) {
   if (seated && caughtNow()) return { title: 'Caught! +2 cards', hint: 'You played your second-last card without calling Last card. Tap it before you play next time.', urgent: true };
   const n = G.order.length, step = G.dir === -1 ? -1 : 1;
   let place = 0; for (let i = 1; i < n; i++) if (G.order[mod(G.turn + i * step, n)] === G.me) { place = i; break; }
-  const title = !seated ? nameOf(curU) + '’s turn' : place === 1 ? 'You’re next' : 'You’re ' + ORD(place) + ' in line';
-  let hint = G.pending > 0 ? `${nameOf(curU)} must stack or take ${G.pending}.` : G.practice ? `${nameOf(curU)} is thinking…` : `${nameOf(curU)} is playing.`;
-  if (!G.practice && !isOnline(curU)) hint = G.skipAt ? `${nameOf(curU)}’s signal dropped. We’ll hold the turn, then skip them.` : `${nameOf(curU)} seems to be offline.`;
+  const between = []; for (let i = 1; i < place; i++) between.push(nameOf(G.order[mod(G.turn + i * step, n)]));
+  const title = `${nameOf(curU)} is ${G.practice ? 'thinking' : 'playing'}`;
+  const line = !seated ? 'You’re dealt in next round' : place === 1 ? 'You’re next' : `You’re ${ORD(place)}` + (between.length && between.length <= 2 ? ' · after ' + listNames(between) : between.length ? ` · ${place - 1} to go` : '');
+  let hint = G.pending > 0 ? `${nameOf(curU)} must stack or take ${G.pending}. ${line}.` : line + '.';
+  let thinking = true;
+  if (!G.practice && !isOnline(curU)) { thinking = false; hint = G.skipAt ? `${nameOf(curU)}’s signal dropped. We’ll hold the turn, then skip them.` : `${nameOf(curU)} seems to be offline.`; }
   else if (seated && hand.length === 1) hint = 'One card to go. Play it on your turn to win.';
-  else { const lp = lastPower(); if (lp && lp.u === curU) hint = `${nameOf(curU)} is playing. They just used ${lp.k}.`; else { const one = G.order.find((u) => u !== curU && u !== G.me && count(u) === 1); if (one) hint += ` ${nameOf(one)} has one card left.`; } }
-  return { title, hint };
+  else { const lp = lastPower(); if (lp && lp.u === curU) hint = `They just used ${lp.k}. ${line}.`; else { const one = G.order.find((u) => u !== curU && u !== G.me && count(u) === 1); if (one) hint += ` ${nameOf(one)} has one card left.`; } }
+  return { title, hint, who: curU, thinking };
 }
 // what can go on the pile right now: "Blue or 4", "Blue to match" after a Wild, "+2 or +4 only" during a stack
 function matchHint() {
@@ -2602,18 +2692,21 @@ function renderPhoneTable({ prevScroll, seated, hand, myTurn, R }) {
   const top = G.top, playing = G.status === 'playing';
   const k = tableScale(), P = Math.round(104 * k), D = Math.round(84 * k), small = k < 0.75;
   const fresh = lastTopV !== G.v;
-  const tb = turnBoxText(myTurn, seated);
+  const held = heldNow();
+  const tb = held ? { title: 'Your turn is held', hint: heldHint(held) } : turnBoxText(myTurn, seated);
   const busy = pendingPlay && pendingPlay.v === G.v;
+  const theirs = seated && playing && !myTurn;
+  $('#gMain').classList.toggle('held', !!held); $('#gMain').classList.toggle('theirs', theirs);
   const take = myTurn && G.pending > 0, keep = myTurn && G.drew;
   const dlabel = take ? `Take ${G.pending}` : keep ? 'Keep it' : small ? `Draw · ${G.deckCount}` : `Draw · ${G.deckCount} left`;
   const over = G.status === 'over' && !G.admin && overReady();
-  const feed = feedLines(over ? 1 : small ? 1 : window.innerHeight >= 830 ? 3 : 2);
+  const feed = feedLines(over || small || (!isWide() && G.order.length >= 5) ? 1 : window.innerHeight >= 830 ? 3 : 2);
   $('#gMain').innerHTML = `
     ${over ? '' : seatsHTML()}
     <div class="center t2-mid ${over ? 'won' : ''}">
       ${over ? '' : `<div class="piles">
         <div class="pilecol">
-          <button class="drawpile ${myTurn && !G.drew ? 'can' : ''}" id="drawPile" aria-label="Draw a card, ${G.deckCount} left" style="width:${D + 6}px;height:${Math.round(D * 1.52) + 6}px">${backHTML(D, 'shadow', G.deckBack)}${backHTML(D, '', G.deckBack)}</button>
+          <button class="drawpile ${myTurn && !G.drew ? 'can' : ''}" id="drawPile" aria-label="Last Card deck: draw a card, ${G.deckCount} left" style="width:${D + 6}px;height:${Math.round(D * 1.52) + 6}px"><span aria-hidden="true">${backHTML(D, 'shadow', G.deckBack)}${backHTML(D, '', G.deckBack)}</span></button>
           ${seated && playing ? `<button class="drawbtn ${take ? 'take' : keep ? 'keep' : ''}" id="drawBtn" data-a="${keep ? 'pass' : 'draw'}" ${myTurn ? '' : 'disabled'}><i class="spin" aria-hidden="true"></i><span>${dlabel}</span></button>` : `<span class="pilelbl">${G.deckCount} left</span>`}
         </div>
         <div class="pilecol discard-wrap">
@@ -2624,9 +2717,9 @@ function renderPhoneTable({ prevScroll, seated, hand, myTurn, R }) {
       </div>`}
       ${over ? `<div class="discard wincard">${top ? cardHTML(top, { w: 74 }) : ''}</div><p class="t2-wonline">${esc(winLine())}</p>` : `<ul class="t2-feed ${fresh ? 'new' : ''}" aria-label="Last moves" aria-live="polite">${feed.map((t) => t.startsWith('\u26A1 ') ? `<li class="pwl">${BOLT}<span class="sr">Power: </span>${esc(t.slice(2))}</li>` : `<li>${esc(t)}</li>`).join('')}</ul>`}
     </div>
-    ${playing && tb.title ? `<div class="t2-turn ${myTurn ? 'mine' : ''} ${tb.urgent ? 'urgent' : ''}" id="turnBox" role="${tb.urgent ? 'alert' : 'status'}">
-      <span class="t2-tx"><b class="t2-title">${esc(tb.title)}</b>${tb.hint ? `<span class="t2-hint">${esc(tb.hint)}</span>` : ''}</span>
-      ${myTurn && !G.practice ? ringHTMLTurn(busy) : ''}
+    ${playing && tb.title ? `<div class="t2-turn ${myTurn ? 'mine' : ''} ${held ? 'held' : ''} ${tb.urgent ? 'urgent' : ''}" id="turnBox" role="${tb.urgent ? 'alert' : 'status'}">
+      ${tb.who ? `<span class="t2-who-av">${av(tb.who, '')}</span>` : ''}<span class="t2-tx"><b class="t2-title">${esc(tb.title)}${tb.who && tb.thinking ? ' <span class="think" aria-hidden="true"><i></i><i></i><i></i></span>' : ''}</b>${tb.hint ? `<span class="t2-hint" ${held ? 'id="heldHint"' : ''}>${esc(tb.hint)}</span>` : ''}</span>
+      ${held ? `<span class="t2-ring paused" aria-label="Held for ${held.left} more seconds"><b id="heldSec">${held.left}</b></span>` : myTurn && !G.practice ? ringHTMLTurn(busy) : ''}
     </div>` : ''}
     ${seated && !over ? `<div class="t2-acts" id="actions"></div>
       <div class="handwrap q2 ${myTurn ? 'myturn' : ''}" id="handwrap"><button class="scrollbtn l" id="scrL" aria-label="Scroll hand left" hidden>‹</button><div class="hand" id="hand"></div><button class="scrollbtn r" id="scrR" aria-label="Scroll hand right" hidden>›</button></div>`
@@ -2895,9 +2988,13 @@ function renderHand(hand, myTurn, prevScroll, R) {
     const gap = wide ? 10 : 6, avail = el.clientWidth - (wide ? 40 : 32), n = idx.length;
     // phones: up to 14 cards sit in a fan you can see all at once; more than that scroll sideways.
     // When cards overlap a lot, the number moves to the corner so every card can still be read.
-    const fan = !wide && n > 1 && n <= 14 && !G.admin;
-    const room = fan ? avail - 30 : avail; // the fan's outer cards lean out a little
+    // A card needs at least 30 px showing to be tapped reliably: when a fan can't give that, the hand scrolls
+    // with 40 px of each card showing instead.
+    const fanRoom = avail - 30, fanVis = n > 1 ? (fanRoom - w) / (n - 1) : w;
+    const fan = !wide && n > 1 && n <= 14 && !G.admin && fanVis >= 30;
+    const room = fan ? fanRoom : avail; // the fan's outer cards lean out a little
     let ov = gap; if (n > 1 && n * w + (n - 1) * gap > room) ov = Math.max(-w * (wide ? 0.6 : fan ? 0.78 : 0.4), (room - w) / (n - 1) - w);
+    if (!wide && !fan && n > 1) ov = Math.max(ov, 40 - w);
     if (fan) ov = Math.min(ov, -w * 0.4);
     el.style.setProperty('--ov', ov + 'px');
     el.classList.toggle('fan', fan);
@@ -3051,6 +3148,18 @@ function pwNudgeHTML() {
   return `<section class="pw-nudge"><div class="pn-top">${miniBack(pw.back, 32)}<span><b>${esc(nameOf(used[0]))} used ${pw.name} this round</b><span>Bring one friend and Swap is yours too.</span></span></div>
     <a class="btn wa-btn block" id="pwNudgeWa" href="${waHref(shareText(nameOf(G.host), inviteLink()))}" target="_blank" rel="noopener">${WA_IC}Invite a friend</a></section>`;
 }
+// joined between rounds: you're in, here's who's here, one button
+function newcomerHTML() {
+  const others = G.players.filter((p) => p.id !== G.me), host = G.players.find((p) => p.id === G.host);
+  return `<div class="sheet over-sheet fresh-in"><div class="sheet-card" role="dialog" aria-labelledby="winT">
+    <span class="grab" aria-hidden="true"></span>
+    <div class="ov-head"><span class="stackav" aria-hidden="true">${others.slice(0, 3).map((p) => av(p.id, 'sm')).join('')}</span><div><p class="eyebrow">${host && host.id !== G.me ? esc(host.name) + '’s table' : 'Table ' + esc(G.code)}</p><h2 id="winT">You’re in${me ? ', ' + esc(me.name) : ''}</h2></div></div>
+    <p class="note" style="margin:0">The next round starts when everyone taps Deal me in.</p>
+    ${readyHTML().replace('I’m in, deal me', 'Deal me in')}
+    <div class="ov-btns two"><button class="btn ov-b" id="overChat">${ICON_CHAT}<span id="overChatN">Say hi${unread ? ' · ' + (unread > 9 ? '9+' : unread) : ''}</span></button><button class="btn ov-b out" id="overLeave">${LV_ICON.out}Leave</button></div>
+    <p class="note" style="margin:0;text-align:center;font-size:13px">Match the colour or number. Say “Last card!” when you have one left.</p>
+  </div></div>`;
+}
 function overHTML() {
   const ps = G.order.slice().sort((a, b) => (G.wins[b] || 0) - (G.wins[a] || 0) || count(a) - count(b));
   const nm = (u) => (u === G.me ? 'You' : esc(nameOf(u)));
@@ -3071,6 +3180,7 @@ function overHTML() {
     <div class="ov-nudge"><span>Ready for real friends?</span><button class="btn light sm" id="prOpen">Open your table</button></div>
   </div></div>`;
   }
+  if (!G.order.includes(G.me)) return newcomerHTML(); // joined after that round: no winner, no score, no asks
   const askAlerts = pushSupported() && Notification.permission === 'default' && !load('lc-push-asked');
   const rec = recorded && recorded.round === G.round ? recorded : null;
   const keep = (needsKeep() || !!(me && me.pending)) && G.order.includes(G.me);
@@ -3591,6 +3701,7 @@ function openPracticeSetup() {
     $$('#prLevel [data-lv]').forEach((b) => b.setAttribute('aria-checked', String(b.dataset.lv === prOpts.level)));
     $('#prLvNote').textContent = LEVEL_NOTE[prOpts.level];
     $$('#practice [data-pr]').forEach((b) => b.setAttribute('aria-pressed', String(!!prOpts[b.dataset.pr])));
+    const ms = $('#prMoreSum'); if (ms) ms.textContent = [prOpts.stack ? 'Stacking on' : 'No stacking', prOpts.drawUntil ? 'draw until you can' : '', prOpts.coach ? 'tips on' : ''].filter(Boolean).join(' · ');
     $('#prMinus').disabled = prOpts.n <= 1; $('#prPlus').disabled = prOpts.n >= 5;
   };
   $('#prMinus').onclick = () => { prOpts.n = Math.max(1, prOpts.n - 1); paint(); };
