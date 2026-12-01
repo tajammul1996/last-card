@@ -1767,7 +1767,25 @@ function floatEmoji(e, by) {
   const s = document.createElement('small'); s.textContent = by ? nameOf(by) : ''; el.appendChild(s);
   document.body.appendChild(el); setTimeout(() => el.remove(), 2300);
 }
-$('#rules').addEventListener('click', (e) => { const b = e.target.closest('[data-set]'); if (b) send('setting', { key: b.dataset.set }); });
+$('#rules').addEventListener('click', (e) => {
+  const b = e.target.closest('[data-set]'); if (!b) return;
+  if (b.getAttribute('aria-disabled') === 'true') { toast(G && G.pn && b.dataset.set === 'fill' ? 'Play now tables always fill empty seats.' : `Only ${G ? nameOf(G.host) : 'the host'} can change the house rules.`); return; }
+  send('setting', { key: b.dataset.set });
+});
+function paintRules() {
+  if (!G) return;
+  const st = G.settings || {}, host = isHost();
+  $$('#rules [data-set]').forEach((b) => {
+    const k = b.dataset.set, on = k === 'powers' ? st.powers !== false : k === 'fill' ? !!(st.fill || G.pn) : !!st[k];
+    b.setAttribute('aria-pressed', String(on));
+    const locked = !host || (k === 'fill' && G.pn) || (k === 'approve' && G.pn) || (['stack', 'drawUntil'].includes(k) && G.status !== 'lobby');
+    b.setAttribute('aria-disabled', String(locked));
+    if (k === 'approve') b.hidden = !host;
+  });
+  $('#fillNote').textContent = G.pn ? 'Always on at Play now tables.' : 'When the cards are dealt, empty seats (up to 4) go to players online. Friends who arrive take a seat next round. Switch it off and they leave when the round ends.';
+  const who = $('#rulesWho'); who.hidden = host; if (!host) who.textContent = `Only ${nameOf(G.host)} (host) can change these.`;
+}
+$('#menuRules').onclick = () => { closeSheets(); paintRules(); $('#rules').hidden = false; };
 
 function renderMenu() {
   if (!G) return;
@@ -1775,7 +1793,7 @@ function renderMenu() {
   $('#menuTitle').textContent = pr ? 'Practice' : 'Table ' + G.code;
   $('#approveBtn').hidden = !host || pr;
   $('#menuHostH').hidden = !host || pr;
-  $('#menuInvite').hidden = pr;
+  $('#menuInvite').hidden = pr; $('#menuRules').hidden = pr;
   $('#menuPeopleH').textContent = pr ? 'At the table' : `At the table · ${G.players.length}`;
   $('#approveBtn').setAttribute('aria-pressed', String(!!(G.settings && G.settings.approve)));
   const canAlert = pushSupported() && !pr;
@@ -1922,7 +1940,7 @@ function render() {
   if (G.status === 'lobby') renderLobby(); else renderTable();
   if (!$('#menu').hidden) renderMenu();
   powerTip();
-  $$('#rules [data-set]').forEach((b) => b.setAttribute('aria-pressed', String(b.dataset.set === 'powers' ? st.powers !== false : !!st[b.dataset.set])));
+  paintRules();
 }
 
 /* ---------- lobby ---------- */
@@ -1984,10 +2002,10 @@ function renderLobby() {
   if (G.quick) { renderFinding(); return; }
   const ps = G.players, st = G.settings || {}, host = isHost(), alone = ps.length < 2;
   if (lobbySince.code !== G.code) lobbySince = { code: G.code, at: Date.now() };
-  const lonely = host && alone && Date.now() - lobbySince.at >= 30_000;
+  const lonely = host && alone && !st.fill && Date.now() - lobbySince.at >= 30_000;
   clearTimeout(fillTimer);
   if (host && alone && !lonely) fillTimer = setTimeout(() => { if (G && G.status === 'lobby' && view === 'game') render(); }, 30_000 - (Date.now() - lobbySince.at) + 50);
-  const ruleText = `House rules: ${st.stack ? 'stacking +2/+4' : 'no stacking'} · ${st.drawUntil ? 'draw until you can play' : 'draw one card'}${st.powers === false ? ' · powers off' : ''}`;
+  const ruleText = `House rules: ${st.stack ? 'stacking +2/+4' : 'no stacking'} · ${st.drawUntil ? 'draw until you can play' : 'draw one card'}${st.powers === false ? ' · powers off' : ''}${st.fill ? ' · empty seats filled' : ''}`;
   const link = inviteLink(), short = link.replace(/^https?:\/\//, '');
   const codeB = `<b class="lb-code">${esc(G.code)}</b>`;
   const rows = `<ul class="plist">${ps.map((p) => `<li>${av(p.id, '', true)}<span class="nm">${p.id === G.me ? 'You' : esc(p.name)}${p.lvl ? ' ' + badgeHTML(p.lvl) : ''}</span><span class="tag">${p.id === G.host ? 'Host' : p.online ? (p.signedIn ? 'Ready' : 'Not signed in') : 'Away'}</span></li>`).join('')}</ul>${arrivalsHTML()}`;
@@ -2023,21 +2041,21 @@ function renderLobby() {
     <div class="lobby">${top}</div>
     <div class="dealbar">
       <p class="note lb-rules">${esc(ruleText)}${host ? ' · <button class="linkbtn" id="rulesBtn">Change</button>' : ''}</p>
-      ${host ? `${alone ? '' : '<p class="note lb-rules">Anyone who joins later is dealt in next round.</p>'}<button class="btn ${alone ? 'lb-dis' : 'gold'}" id="startBtn" ${alone ? 'aria-disabled="true"' : ''}>${alone ? 'Deal cards · needs 1 more player' : `Deal cards · ${ps.length} players`}</button>`
+      ${host ? `${alone ? '' : '<p class="note lb-rules">Anyone who joins later is dealt in next round.</p>'}<button class="btn ${alone && !st.fill ? 'lb-dis' : 'gold'}" id="startBtn" ${alone && !st.fill ? 'aria-disabled="true"' : ''}>${st.fill && ps.length < 4 ? `Deal cards · ${4 - ps.length} empty seat${4 - ps.length === 1 ? '' : 's'} filled` : alone ? 'Deal cards · needs 1 more player' : `Deal cards · ${ps.length} players`}</button>`
         : `<button class="btn lb-o" id="shareBtn">${WA_IC}Invite more</button>`}
     </div>`;
   const sh = $('#shareBtn'); if (sh) sh.onclick = () => openInviteSheet();
   const cb = $('#copyBtn'); if (cb) cb.onclick = () => { track('invite_shared', { method: 'copy', from: 'lobby' }); copyLink(link); };
   const wa = $('#lbWa'); if (wa) wa.onclick = () => track('invite_shared', { method: 'whatsapp', from: 'lobby' });
   const qb = $('#qrBtn'); if (qb) qb.onclick = () => { const q = $('#lbQr'); q.hidden = !q.hidden; qb.setAttribute('aria-expanded', String(!q.hidden)); };
-  const rb = $('#rulesBtn'); if (rb) rb.onclick = () => { closeSheets(); $('#rules').hidden = false; };
+  const rb = $('#rulesBtn'); if (rb) rb.onclick = () => { closeSheets(); paintRules(); $('#rules').hidden = false; };
   if (host && me) loadRefs().then((f) => {
     const el = $('#lbNudge'); if (!el || !f || !f.email || !f.next) return;
     const prev = LEVELS.filter((x) => f.n >= x.n).pop(), base = prev ? prev.n : 0, left = f.next.n - f.n;
     el.innerHTML = `<div class="lb-nudge">${miniBack(f.next.back, 30)}<span class="t"><span><b>${left} more friend${left === 1 ? '' : 's'}</b> unlock${left === 1 ? 's' : ''} ${BACK_NAMES[f.next.back]}</span><span class="bar" aria-hidden="true"><i style="width:${Math.round((100 * f.n) / f.next.n)}%"></i></span></span><span class="muted">${f.n} / ${f.next.n}</span></div><p class="note" style="margin:6px 0 0">Friends count once they finish a game with you.</p>`;
   });
   const fb = $('#fillBtn'); if (fb) fb.onclick = async () => { fb.disabled = true; const r = await send('fillSeats', {}, true); if (!r.ok) { fb.disabled = false; toast(r.error || 'Couldn’t fill the seats.'); } };
-  const sb = $('#startBtn'); if (sb) sb.onclick = () => { if (G.players.length < 2) { toast('Send your link first. You need one more player to deal.'); return; } send('start'); };
+  const sb = $('#startBtn'); if (sb) sb.onclick = () => { if (G.players.length < 2 && !(G.settings && G.settings.fill)) { toast('Send your link first. You need one more player to deal.'); return; } send('start'); };
   wireClaim();
 }
 // ---------- ready-up: everyone taps in, the round deals itself ----------

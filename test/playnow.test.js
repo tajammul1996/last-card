@@ -120,21 +120,49 @@ async function playOut(people, ms = 60000) {
   await until(() => D.view.status === 'playing', 9000, 'own table dealt');
   assert(D.view.order.length === 4 && !D.view.pn, 'own table, 4 seats');
 
-  // regression: at your own table the fill is one-time; friends who arrive take the seats and nobody refills them
+  // house rule "Fill empty seats with players online": the lonely-lobby button switched it on at D's table
+  const ownCode = D.view.code, t3 = tables.get(ownCode);
+  assert(t3.s.settings.fill === true && D.view.settings.fill === true, 'filling is on, and everyone can see it');
   await playOut([D]); await until(() => D.view.status === 'over', 4000, 'own table round over');
-  const ownCode = D.view.code;
-  for (const [p, n] of [[B, 'pn_ben'], [C, 'pn_cat']]) { assert((await p.call('join', { code: ownCode })).ok, n + ' joins the friend table'); }
+  for (const [p, n] of [[B, 'pn_ben'], [C, 'pn_cat']]) assert((await p.call('join', { code: ownCode })).ok, n + ' joins');
+  const comp = () => D.view.players.filter((p) => Bots.NAME_SET.has(p.name)).length;
   await D.call('ready', { on: true }); await B.call('ready', { on: true }); await C.call('ready', { on: true });
   await until(() => D.view.status === 'playing' && D.view.round === 2, 8000, 'own table round 2');
-  const comp = () => D.view.players.filter((p) => Bots.NAME_SET.has(p.name)).length;
-  assert(D.view.order.length === 4 && comp() === 1, 'friends took two seats, one computer player left: ' + comp());
-  const t3 = tables.get(ownCode); for (const p of [...t3.players.values()].filter((x) => x.bot)) p.bot.stay = 0; // it leaves after this round
+  assert(D.view.order.length === 4 && comp() === 1, 'friends took two seats; one stays filled: ' + comp());
+  assert(!(await B.call('setting', { key: 'fill' })).ok, 'only the host can change it');
+  // the host switches it off mid-round: nothing changes until the round ends, then they leave
+  assert((await D.call('setting', { key: 'fill' })).ok && D.view.settings.fill === false, 'switched off');
+  assert(comp() === 1 && D.view.order.length === 4, 'mid-round: nobody is pulled out');
   await playOut([D, B, C]); await until(() => D.view.status === 'over', 4000, 'round 2 over');
-  await until(() => comp() === 0, 4000, 'the computer player leaves the table');
+  await until(() => comp() === 0, 4000, 'they leave once the round is over');
   await D.call('ready', { on: true }); await B.call('ready', { on: true }); await C.call('ready', { on: true });
-  await until(() => D.view.status === 'playing' && D.view.round === 3, 12000, 'own table round 3');
-  assert(comp() === 0 && D.view.order.length === 3 && !t3.botMode, 'the last computer player left and was not replaced: a friends’ table again');
+  await until(() => D.view.status === 'playing' && D.view.round === 3, 8000, 'round 3');
+  assert(comp() === 0 && D.view.order.length === 3 && !t3.botMode, 'round 3: friends only');
+  for (const p of [B, C, D]) await p.call('leave');
 
-  console.log('play now: smart moves, human pace, skill from form, fills to 4, looks like people, wins count, theirs don’t, waits when you’re away, same table for two, cancel, fill own table: ok');
+  // a friends' table never gets them unless the host asks
+  const F = phone(), G2 = phone(); await Promise.all([F.ready, G2.ready]);
+  F.session = (await F.call('login', { name: 'pn_fay', mode: 'guest' })).session; G2.session = (await G2.call('login', { name: 'pn_gus', mode: 'guest' })).session;
+  const fc = (await F.call('create')).code; await G2.call('join', { code: fc }); await sleep(50);
+  assert(!F.view.settings.fill, 'off by default at a friends’ table');
+  await F.call('start'); await sleep(100);
+  assert(F.view.order.length === 2, 'two friends, two seats');
+  await playOut([F, G2]); await F.call('ready', { on: true }); await G2.call('ready', { on: true });
+  await until(() => F.view.status === 'playing' && F.view.round === 2, 8000, 'friends round 2');
+  assert(F.view.order.length === 2 && !F.view.players.some((p) => Bots.NAME_SET.has(p.name)), 'still just the two of them');
+  await G2.call('leave'); await F.call('leave');
+  // switched on in the lobby: the host can deal alone and the empty seats fill at the deal
+  await F.call('create'); await sleep(50);
+  assert((await F.call('setting', { key: 'fill' })).ok, 'host switches it on');
+  assert((await F.call('start')).ok, 'deal alone'); await sleep(100);
+  assert(F.view.status === 'playing' && F.view.order.length === 4, 'seats filled at the deal');
+  await F.call('leave');
+  // Play now tables: always on
+  const rp = await G2.call('playNow'); await sleep(50);
+  const sp = await G2.call('setting', { key: 'fill' });
+  assert(!sp.ok && G2.view.settings.fill === true, 'Play now tables always fill: ' + JSON.stringify(sp));
+  await G2.call('leave');
+
+  console.log('play now: smart moves, human pace, skill from form, fills to 4, looks like people, wins count, theirs don’t, waits when you’re away, same table for two, cancel, fill own table, fill house rule (off by default, host only, off = leave after the round, deal alone when on, Play now always on): ok');
   process.exit(0);
 })().catch((e) => { console.error('play now test FAILED:', e.message); process.exit(1); });

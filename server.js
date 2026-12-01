@@ -221,7 +221,9 @@ function serialize(t) {
 }
 function deserialize(d) {
   const t = { code: d.code, created: d.created, lastActive: d.lastActive || Date.now(), rev: d.rev || 0, names: d.names || {}, chat: d.chat || [], s: d.s, players: new Map(), home: d.home || null, homeName: d.homeName || null,
-    quick: d.quick || null, botMode: !!d.botMode && (!!d.pn || (d.players || []).some((p) => p.bot)), pn: !!d.pn };
+    quick: d.quick || null, botMode: !!d.pn || (d.players || []).some((p) => p.bot), pn: !!d.pn };
+  // tables saved before the house rule: Play now tables fill, friends' tables don't (anyone already seated leaves after the round)
+  if (t.pn && t.s && t.s.settings) t.s.settings.fill = true;
   for (const p of d.players || []) t.players.set(p.id, { ...p, sockets: new Set() });
   return t;
 }
@@ -427,7 +429,7 @@ function scheduleDeal(t) {
 function autoDeal(t) {
   t.dealTimer = null; t.dealAt = 0;
   if (tables.get(t.code) !== t || t.s.status !== 'over') return;
-  if (t.botMode) settleBots(t, true);
+  if (t.botMode || fillOn(t)) settleBots(t);
   const seated = seatedOrder(t); if (seated.length < 2) return;
   t.ready = null;
   if (act(t, (s) => { if (s.status === 'playing') return false; E.dealRound(s, seated, powersFor(t, seated)); })) Accounts.bumpStat('deals').catch(() => {});
@@ -593,14 +595,17 @@ function startQuick(t) {
   }
 }
 // before each deal: one seat per person, computer players fill the rest up to QUICK_SEATS
-// Play now tables keep their seats full. At your own table, "Start with players online" fills the seats once:
-// computer players make room for friends who arrive and aren't replaced, and when the last one leaves it's a friends' table again.
+// House rule "Fill empty seats with players online": always on at Play now tables, off by default at friends' tables,
+// and only the host can switch it. The server checks it at every deal: on, seats are topped up to QUICK_SEATS
+// (people first); off, nobody is added and anyone already there leaves when the round ends, never mid-round.
+const fillOn = (t) => !!t.pn || !!(t.s.settings && t.s.settings.fill);
+const hasBots = (t) => [...t.players.values()].some((p) => p.bot);
 function settleBots(t) {
-  const need = Math.max(0, QUICK_SEATS - humans(t).length);
+  const need = fillOn(t) ? Math.max(0, QUICK_SEATS - humans(t).length) : 0;
   const bots = [...t.players.values()].filter((p) => p.bot).sort((a, b) => b.bot.rounds - a.bot.rounds);
   while (bots.length > need) dropBot(t, bots.shift());
-  if (t.pn) for (let k = bots.length; k < need; k++) addBot(t);
-  if (!t.pn && ![...t.players.values()].some((p) => p.bot)) t.botMode = false;
+  for (let k = bots.length; k < need; k++) addBot(t);
+  t.botMode = fillOn(t) || hasBots(t);
 }
 function skillOf(t) {
   if (t.skillRound !== t.s.round) { t.skillRound = t.s.round; t.skill = Bots.skillFor(humans(t).map((p) => forms.get(p.account))); }
@@ -677,6 +682,10 @@ function botsAfterRound(t) {
   const s = t.s, bots = [...t.players.values()].filter((p) => p.bot);
   const w = t.players.get(s.winner);
   if (w && !w.bot && bots.length && Math.random() < 0.3) botReact(t, bots[Math.floor(Math.random() * bots.length)].id, '👏', Bots.rnd(1200, 2500));
+  if (!fillOn(t)) { // the host switched filling off: everyone who isn't a person leaves now the round is over
+    for (const b of bots) later(t, Bots.rnd(1500, 4000), () => { if (t.s.status === 'over' && t.players.has(b.id)) { dropBot(t, b); if (!hasBots(t)) t.botMode = fillOn(t); } });
+    return;
+  }
   let room = Math.max(0, humans(t).length + bots.length - Math.max(QUICK_SEATS, humans(t).length));
   for (const b of bots) {
     if (s.order.includes(b.id)) b.bot.rounds++;
@@ -686,7 +695,7 @@ function botsAfterRound(t) {
       later(t, Bots.rnd(2000, 5000), () => {
         if (t.s.status !== 'over' || !t.players.has(b.id)) return;
         dropBot(t, b);
-        if (!t.pn) { if (![...t.players.values()].some((p) => p.bot)) t.botMode = false; return; } // own table: not replaced
+        if (!fillOn(t)) return;
         const need = QUICK_SEATS - t.players.size;
         if (need > 0 && humans(t).length) later(t, Bots.rnd(2000, 6000), () => {
           if (t.s.status !== 'over' || t.players.size >= QUICK_SEATS || !humans(t).length) return;
@@ -1243,7 +1252,7 @@ io.on('connection', (socket) => {
       if (t.players.size >= QUICK_SEATS) dropBot(t, [...t.players.values()].filter((p) => p.bot).sort((a, b) => b.joined - a.joined)[0]);
     } else {
       if (tables.size >= MAX_TABLES) return ack({ ok: false, error: 'The server is full right now. Try again later.' });
-      t = newTable(id); t.pn = true; t.botMode = true;
+      t = newTable(id); t.pn = true; t.botMode = true; t.s.settings.fill = true;
       planFill(t, QUICK_WAIT_MS);
     }
     const p = { id, token: socket.data.token, account: akey, name: socket.data.account.name, joined: Date.now(), sockets: new Set() };
@@ -1262,7 +1271,7 @@ io.on('connection', (socket) => {
     if (!hostOnly(c, ack)) return;
     if (c.s.status !== 'lobby' || c.t.quick) return ack({ ok: false });
     if (humans(c.t).length >= QUICK_SEATS) return ack({ ok: false, error: 'You have enough players. Deal the cards.' });
-    c.t.botMode = true;
+    c.t.botMode = true; c.s.settings.fill = true;
     for (const p of humans(c.t)) loadForm(p.account);
     planFill(c.t, 6000);
     track('fill_seats_tapped', { people: humans(c.t).length });
@@ -1416,9 +1425,23 @@ io.on('connection', (socket) => {
 
   // ----- host-only controls -----
   on('setting', ({ key }, ack) => {
-    const c = ctx(); if (!c || !['stack', 'drawUntil', 'approve', 'powers'].includes(key)) return ack({ ok: false });
+    const c = ctx(); if (!c || !['stack', 'drawUntil', 'approve', 'powers', 'fill'].includes(key)) return ack({ ok: false });
     if (!hostOnly(c, ack)) return;
     if (key === 'approve') return ack({ ok: act(c.t, (s) => { s.settings.approve = !s.settings.approve; }) });
+    if (key === 'fill') {
+      if (c.t.pn) return ack({ ok: false, error: 'Play now tables always fill empty seats.' });
+      const ok = act(c.t, (s) => { s.settings.fill = !s.settings.fill; });
+      if (!ok) return ack({ ok });
+      const on = !!c.s.settings.fill, t = c.t;
+      if (on) { t.botMode = true; for (const p of humans(t)) loadForm(p.account); }
+      else if (t.s.status !== 'playing') { // lobby or between rounds: they go now (mid-round: at the end of it)
+        if (t.quick) { (t.fillTimers || []).forEach(clearTimeout); clearTimeout(t.fillTimer); t.quick = null; }
+        for (const b of [...t.players.values()].filter((p) => p.bot)) dropBot(t, b);
+        t.botMode = false; broadcast(t);
+      }
+      track('fill_setting', { on, status: t.s.status, people: humans(t).length });
+      return ack({ ok });
+    }
     if (key === 'powers') { const ok = act(c.t, (s) => { if (s.status === 'playing') return false; s.settings.powers = s.settings.powers === false; }); if (ok) track('powers_setting', { on: c.s.settings.powers !== false }); return ack({ ok }); }
     ack({ ok: act(c.t, (s) => { if (s.status !== 'lobby') return false; s.settings[key] = !s.settings[key]; }) });
   });
@@ -1426,6 +1449,7 @@ io.on('connection', (socket) => {
     const c = ctx(); if (!c) return ack({ ok: false });
     if (!hostOnly(c, ack)) return;
     if (c.t.quick) { (c.t.fillTimers || []).forEach(clearTimeout); clearTimeout(c.t.fillTimer); c.t.quick = null; }
+    if (fillOn(c.t) || hasBots(c.t)) settleBots(c.t);
     const seated = seatedOrder(c.t);
     if (seated.length < 2) return ack({ ok: false, error: 'You need at least 2 players.' });
     const ok = act(c.t, (s) => { if (s.status === 'playing') return false; E.dealRound(s, seated, powersFor(c.t, seated)); });
