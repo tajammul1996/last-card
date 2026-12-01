@@ -47,4 +47,17 @@ assert(!E.applyPower(s, 'a', 'swap', 0), 'powers off');
 s = game({ a: { have: ['swap'], left: 1 } }); E.applyPower(s, 'a', 'swap', 0);
 s.status = 'over'; E.dealRound(s, ['a', 'b', 'c'], { a: { have: ['swap'], left: 1 } });
 assert(s.powers.a.left === 1 && !s.powers.a.used.length, 'fresh each round');
-console.log('powers: swap, wild, shield, double, once per round, your turn only, logged, house rule, reset each round: ok');
+// regression: two players, Reverse without calling Last card (you go again), then Wild: two cards, so nothing to catch
+s = { status: 'lobby', settings: { stack: true, powers: true }, v: 0, wins: {}, round: 0, order: [], hands: {}, deck: [], discard: [], log: [] };
+E.dealRound(s, ['a', 'b'], { a: { have: ['wild'], left: 1 } });
+s.turn = 0; s.hands.a = ['rR', 'y5']; s.discard = ['r3']; s.color = 'r';
+assert(E.applyPlay(s, 'a', 0, null, false) && s.unsafe === 'a' && s.order[s.turn] === 'a', 'went again without calling');
+assert(E.applyPower(s, 'a', 'wild') && s.unsafe === null && !E.applyCatch(s, 'b', 'a', s.unsafeV), 'not catchable with two cards');
+// regression: a refused tap after Swap keeps the "Swapped in" card marked
+s = game({ a: { have: ['swap'], left: 1 } });
+E.applyPower(s, 'a', 'swap', 0); const fr = s.fresh;
+const bad = s.hands.a.findIndex((c) => !E.canPlay(c, s));
+if (bad >= 0) assert(!E.applyPlay(s, 'a', bad, 'r', false) && s.fresh === fr, 'refused play keeps the swapped-in card marked');
+// regression: catching nobody is refused, not a crash
+assert(!E.applyCatch(s, 'b', null, s.unsafeV) && !E.applyCatch(s, 'a', 'a', s.unsafeV), 'catch with no target refused');
+console.log('powers: swap, wild, shield, double, once per round, your turn only, logged, house rule, reset each round, no catch after Wild, refused taps keep Swapped in, catch needs a target: ok');

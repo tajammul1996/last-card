@@ -109,10 +109,14 @@ function ago(ts) {
 }
 function toastSpot() {
   const box = $('#toasts'); if (!box) return;
+  const sheet = [...document.querySelectorAll('.sheet')].some((x) => !x.hidden && x.getClientRects().length > 0); // sheets are fixed, so no offsetParent
+  if (sheet) { box.style.top = ''; box.style.bottom = ''; return; } // a sheet is open: up by the header, clear of it
   const tb = view === 'game' && !isWide() && ($('#turnBox') || $('#actions'));
   if (tb) { const r = tb.getBoundingClientRect(); box.style.top = 'auto'; box.style.bottom = Math.max(12, window.innerHeight - r.top + 10) + 'px'; }
   else { box.style.top = ''; box.style.bottom = ''; }
 }
+// any sheet opening or closing moves toasts out of its way
+try { new MutationObserver(() => toastSpot()).observe(document.body, { subtree: true, attributes: true, attributeFilter: ['hidden'] }); } catch (e) {}
 function toast(msg, kind, html) {
   const el = document.createElement('div'); el.className = 'toast ' + (kind || '');
   if (html) el.innerHTML = html; else el.textContent = msg;
@@ -169,9 +173,13 @@ function lastPower() {
   const m = lg && lg.kind === 'power' && /^\{\{([^}]+)\}\} used (\w+)/.exec(lg.msg);
   return m ? { u: m[1], k: m[2] } : null;
 }
+let pwBusy = false;
 async function usePower(k) {
+  if (pwBusy) return; // a double tap must not spend two uses (Hall of Fame has two)
   if (k === 'swap') { swapMode = true; render(); return; }
+  pwBusy = true;
   const r = await send('power', { kind: k }, true);
+  pwBusy = false;
   if (!r.ok) toast(r.error || 'Couldn’t use that power.');
 }
 function openPowerPick(usable) {
@@ -336,7 +344,7 @@ function renderAuth() {
       <p class="hint" id="siEHint" role="status">We email you a code to sign in on any phone. No password, no spam.</p>
       <div id="siEFix"></div>`;
     go.textContent = authJoinLabel && !me && inv ? authJoinLabel : 'Continue';
-    if (alt) alt.innerHTML = `${inv ? '<p class="note" style="margin:0 0 4px;text-align:center">Your friends are waiting, so you go straight in. Confirm your email after your first round.</p>' : ''}<p class="si-alt">Played before? <button type="button" class="linkbtn" id="siSignIn">Sign in</button></p>`;
+    if (alt) alt.innerHTML = `${inv ? '<p class="note" style="margin:0 0 4px;text-align:center">We email you a 6-digit code. Type it in and you’re at the table.</p>' : ''}<p class="si-alt">Played before? <button type="button" class="linkbtn" id="siSignIn">Sign in</button></p>`;
     if (authName) liveCheck();
     if (authEmail) checkEmailField();
   } else if (authStep === 'name' || authStep === 'signin') {
@@ -364,8 +372,10 @@ function renderAuth() {
         <input id="siCode" class="inp pin-inp" maxlength="6" inputmode="numeric" pattern="[0-9]*" autocomplete="one-time-code" placeholder="••••••">
       </label>
       <p class="note" style="margin:0">It fills in by itself from the email on most phones. It can take a minute, so check spam too.</p>
-      <div class="auth-links"><button type="button" class="linkbtn" id="siResend">Send a new code</button><button type="button" class="linkbtn muted" id="${i.signup ? 'siChangeEmail' : 'siOther'}">${i.signup ? 'Wrong email? Change it' : 'Use a different name or email'}</button></div>`;
-    go.textContent = i.signup ? 'Confirm' : 'Sign in';
+      <div class="helpbox" id="siNoMail" ${Date.now() - (i.sentAt || Date.now()) >= 45000 ? '' : 'hidden'}><b>No email yet?</b><span>Look in Spam or Promotions for “Last Card”. Check <b>${esc(i.signup ? i.email : i.to || '')}</b> is right, or send a new code.</span></div>
+      <div class="auth-links"><button type="button" class="linkbtn" id="siResend" disabled>Send a new code</button><button type="button" class="linkbtn muted" id="${i.signup ? 'siChangeEmail' : 'siOther'}">${i.signup ? 'Wrong email? Change it' : 'Use a different name or email'}</button></div>`;
+    go.textContent = i.signup ? (view === 'invite' && afterSignIn ? 'Confirm and join' : 'Confirm') : 'Sign in';
+    codeClock();
     if (i.signup && alt) alt.innerHTML = `<p class="si-alt">@${nm} is held for you while you check.</p>`;
   } else if (authStep === 'locked') {
     body.innerHTML = `<div class="helpbox" role="alert"><b>@${nm} has no email yet</b><span>Open Last Card on the phone you usually play on and add your email there. Then sign in here with it.</span></div>
@@ -400,6 +410,28 @@ function renderAuth() {
       <p class="note" style="text-align:center;margin:0">Sharing a phone is fine. Each person keeps their own name and PIN.</p>`;
     go.hidden = true;
   }
+}
+// the code step: "Send a new code" unlocks after 30 s; after 45 s with no code, a hint about spam and typos
+let codeTick = null;
+function codeClock() {
+  clearInterval(codeTick);
+  const tick = () => {
+    const i = authInfo || {}, b = $('#siResend'); if (authStep !== 'code' || !b) { clearInterval(codeTick); return; }
+    const left = Math.ceil((30000 - (Date.now() - (i.sentAt || 0))) / 1000);
+    b.disabled = left > 0; b.textContent = left > 0 ? `Send a new code · 0:${String(left).padStart(2, '0')}` : 'Send a new code';
+    const h = $('#siNoMail'); if (h && Date.now() - (i.sentAt || 0) >= 45000) h.hidden = false;
+  };
+  tick(); codeTick = setInterval(tick, 1000);
+}
+// a sign-up waiting for its code survives a reload (the invite stays too): 10 minutes, like the code
+function saveSignup() { try { sessionStorage.setItem('lc-su', JSON.stringify({ name: authName, info: authInfo, at: Date.now() })); } catch (e) {} }
+function dropSignup() { try { sessionStorage.removeItem('lc-su'); } catch (e) {} }
+function restoreSignup() {
+  if (me || !emailOn) return false;
+  let x = null; try { x = JSON.parse(sessionStorage.getItem('lc-su') || 'null'); } catch (e) {}
+  if (!x || !x.info || Date.now() - x.at > 10 * 60000) { dropSignup(); return false; }
+  authName = x.name; authInfo = x.info; authEmail = x.info.email || ''; authStep = 'code';
+  return true;
 }
 function setHint(kind, text) {
   const h = $('#siHint'), inp = $('#siName'); if (!h) return;
@@ -451,8 +483,8 @@ async function goSignup() {
   if (!looksEmail(email)) { setEHint('bad', email ? 'That doesn’t look like an email address.' : 'Add your email so you can sign in on any phone.'); $('#siEmail').focus(); return; }
   const fix = emailTypo(email);
   if (fix && typoSeen !== email) { typoSeen = email; checkEmailField(); return; } // one more tap sends it as typed
-  const later = view === 'invite' && !!afterSignIn;
-  const r = await withBusy($('#siGo'), later ? 'Joining…' : 'Sending code…', () => send('signupStart', { name, email, later, ref: refInfo() }, true));
+  const invited = view === 'invite' && !!afterSignIn;
+  const r = await withBusy($('#siGo'), 'Sending code…', () => send('signupStart', { name, email, invited, ref: refInfo() }, true));
   if (r.busy) return;
   if (!r.ok) {
     track('signup_refused', { reason: r.emailTaken ? 'email_taken' : r.taken ? 'name_taken' : r.field || 'other' });
@@ -470,11 +502,7 @@ async function goSignup() {
     if (r.field === 'email') { setEHint('bad', r.error); return; }
     err.textContent = r.error || 'Couldn’t do that. Try again.'; return;
   }
-  if (r.session) { // joining a friend's table: in now, the code waits until after the round
-    if (r.confirm && r.confirm.id) store('lc-confirm', JSON.stringify({ id: r.confirm.id, at: Date.now() }));
-    finishSignIn(r); return;
-  }
-  authName = r.name; authInfo = { id: r.id, to: r.to, email, signup: true }; authStep = 'code'; renderAuth();
+  authName = r.name; authInfo = { id: r.id, to: r.to, email, signup: true, sentAt: Date.now() }; authStep = 'code'; saveSignup(); renderAuth();
   setTimeout(() => { const c = $('#siCode'); if (c) c.focus(); }, 30);
 }
 async function goName(name, picked = false) {
@@ -504,14 +532,14 @@ async function claimUsername(name) {
 async function sendSignInCode(who) {
   const r = await withBusy($('#siGo'), 'Sending code…', () => send('emailStart', { purpose: 'signin', who }, true));
   if (!r.ok) { $('#siErr').textContent = r.error || 'Couldn’t send a code. Try again.'; return; }
-  authInfo = { ...(authInfo || {}), id: r.id, to: r.to, who }; authStep = 'code'; renderAuth();
+  authInfo = { ...(authInfo || {}), id: r.id, to: r.to, who, sentAt: Date.now() }; authStep = 'code'; renderAuth();
   setTimeout(() => { const c = $('#siCode'); if (c) c.focus(); }, 30);
 }
 function finishSignIn(r) {
   me = { name: r.name, key: r.key, slug: r.slug, protect: r.protect, pending: r.pending || null, admin: !!r.admin, tester: !!r.tester }; myRefs = null; store('lc-ref', ''); session = r.session; store('lc-session', session); store('lc-nick', r.name); last = r.last || last; saveMe();
-  rememberName(r.name); resetAuth(); loadFb(); phWho();
+  rememberName(r.name); resetAuth(); dropSignup(); loadFb(); phWho();
   $('#signin').hidden = true;
-  toast(r.created ? (r.pending ? `Welcome, ${r.name}! Your code is in your email for after the round.` : emailOn ? `Welcome, ${r.name}! @${r.name} is yours.` : `Welcome, ${r.name}! After a round, add your email to keep your wins.`) : r.newPin ? `New PIN saved. Welcome back, ${r.name}!` : `Signed in as ${r.name}`);
+  toast(r.created ? (emailOn ? `Welcome, ${r.name}! @${r.name} is yours.` : `Welcome, ${r.name}! After a round, add your email to keep your wins.`) : r.newPin ? `New PIN saved. Welcome back, ${r.name}!` : `Signed in as ${r.name}`);
   const then = afterSignIn; afterSignIn = null;
   if (then) then(); else rerender();
   if (!r.created) maybeAskOnOpen();
@@ -524,11 +552,11 @@ $('#siBody').addEventListener('input', (e) => {
 });
 $('#siBody').addEventListener('click', async (e) => {
   const k = e.target.closest('[data-known]'); if (k) { if (k.id === 'gdYes') track('signin_guard_answered', { answer: 'same_person' }); goName(k.dataset.known, true); return; }
-  if (e.target.closest('#siOther')) { authStep = 'name'; authName = ''; authInfo = null; renderAuth(); setTimeout(() => $('#siName').focus(), 30); return; }
+  if (e.target.closest('#siOther')) { dropSignup(); authStep = 'name'; authName = ''; authInfo = null; renderAuth(); setTimeout(() => $('#siName').focus(), 30); return; }
   const tf = e.target.closest('[data-fix-email]'); if (tf) { const i = $('#siEmail'); i.value = tf.dataset.fixEmail; authEmail = i.value; checkEmailField(); i.focus(); return; }
   const im = e.target.closest('#siItsMe'); if (im) { track('signin_from_signup', {}); authStep = 'signin'; authName = im.dataset.name; renderAuth(); goName(im.dataset.name, true); return; }
   if (e.target.closest('#siOtherEmail')) { const i = $('#siEmail'); i.value = ''; authEmail = ''; checkEmailField(); i.focus(); return; }
-  if (e.target.closest('#siChangeEmail')) { authStep = 'name'; authInfo = null; renderAuth(); setTimeout(() => { const i = $('#siEmail'); if (i) { i.focus(); i.select(); } }, 30); return; }
+  if (e.target.closest('#siChangeEmail')) { dropSignup(); authStep = 'name'; authInfo = null; renderAuth(); setTimeout(() => { const i = $('#siEmail'); if (i) { i.focus(); i.select(); } }, 30); return; }
   if (e.target.closest('#siNoPhone')) {
     const b = $('#siNoPhone'); b.disabled = true;
     const r = await send('forgotPin', { name: authName, why: 'phone' }, true);
@@ -539,7 +567,7 @@ $('#siBody').addEventListener('click', async (e) => {
   const fx = e.target.closest('[data-fix]'); if (fx) { const n = $('#siName'); n.value = fx.dataset.fix; authName = fx.dataset.fix; liveCheck(); n.focus(); return; }
   if (e.target.closest('#siResend')) {
     const b = $('#siResend'); b.disabled = true;
-    if (authInfo && authInfo.signup) { const r = await send('signupStart', { name: authName, email: authInfo.email, ref: refInfo() }, true); if (r.ok) { authInfo.id = r.id; toast('New code sent'); } else $('#siErr').textContent = r.error || 'Couldn’t send a new code.'; setTimeout(() => { b.disabled = false; }, 20000); return; }
+    if (authInfo && authInfo.signup) { const r = await send('signupStart', { name: authName, email: authInfo.email, invited: view === 'invite', ref: refInfo() }, true); if (r.ok) { authInfo.id = r.id; authInfo.sentAt = Date.now(); saveSignup(); toast('New code sent'); $('#siNoMail').hidden = true; codeClock(); } else { $('#siErr').textContent = r.error || 'Couldn’t send a new code.'; b.disabled = false; } return; }
     await sendSignInCode((authInfo && authInfo.who) || authName); toast('New code sent'); return;
   }
   if (e.target.closest('#siForgot')) {
@@ -563,7 +591,7 @@ function openSignIn(then) {
       <p class="note">Wins from every game you finish signed in go on the leaderboard.</p>`;
     const kb = $('#keepBtn'); if (kb) kb.onclick = () => openKeep('account');
     $('#siGo').hidden = false; $('#siGo').textContent = 'Switch to another name';
-  } else { $('#siTitle').textContent = 'Who’s playing?'; resetAuth(); renderAuth(); track('signin_shown', { known_names: knownNames().length, trigger: then ? (curCode || view === 'invite' ? 'join' : 'create') : 'account' }); }
+  } else { $('#siTitle').textContent = 'Who’s playing?'; resetAuth(); restoreSignup(); renderAuth(); track('signin_shown', { known_names: knownNames().length, trigger: then ? (curCode || view === 'invite' ? 'join' : 'create') : 'account' }); }
   $('#signin').hidden = false;
   setTimeout(() => { const n = $('#siName'); if (n && !n.value && !knownNames().length) n.focus(); }, 50);
 }
@@ -884,7 +912,7 @@ function showHome(tab) {
   // signed out: the sign-in form sits right on the page instead of hiding behind a header button
   const authBox = $('#homeAuth');
   authBox.hidden = !!me; $('#newGameBox').hidden = !me;
-  if (!me) { afterSignIn = null; authJoinLabel = ''; $('#homeAuthSlot').appendChild($('#siForm')); renderAuth(); }
+  if (!me) { afterSignIn = null; authJoinLabel = ''; $('#homeAuthSlot').appendChild($('#siForm')); if (authStep === 'name') restoreSignup(); renderAuth(); }
   else if (!$('#signin').contains($('#siForm'))) $('#siTitle').after($('#siForm'));
   paintKeepHome(); paintRewHome();
   if (rewardQueue.length) setTimeout(maybeShowReward, 600);
@@ -1227,7 +1255,7 @@ async function paintFriends() {
     <button class="linkbtn" id="frHow" style="align-self:center;min-height:44px;color:var(--pw-soft)">How powers work</button>`;
   const lv = f.level && f.email ? f.level : null;
   $('#yBadge').innerHTML = lv ? badgeHTML(lv.id) : '';
-  if (lv) $('#yHow').textContent = f.tester ? 'Test player · every power is on' : `${lv.name} · brought ${f.n} friend${f.n === 1 ? '' : 's'}`;
+  if (lv) $('#yHow').textContent = f.tester ? `Test player · ${lv.name}` : `${lv.name} · brought ${f.n} friend${f.n === 1 ? '' : 's'}`;
   $('#yBackName').textContent = `${BACK_NAMES[f.back]} · shows on the deck at your tables`;
   $('#yBackMini').innerHTML = miniBack(f.back, 28);
   const fe = $('#frEmail'); if (fe) fe.onclick = () => openKeep('rewards');
@@ -1338,6 +1366,7 @@ async function showIntro(again) {
 }
 // someone you brought finished their first game. A new level gets its own moment, but never mid-turn.
 let rewardQueue = [];
+setInterval(() => { if (rewardQueue.length) maybeShowReward(); }, 1500); // a queued unlock shows as soon as nothing is in the way
 socket.on('friendCounted', (x) => {
   myRefs = null; store('lc-rew-new', '1'); paintFbDots(); if (view === 'home' && homeTab !== 'you') paintRewHome();
   if (!x.level) { toast(`${x.friend} finished their first game. You’ve brought ${x.n} friend${x.n === 1 ? '' : 's'}.`); if (view === 'home' && homeTab === 'you') paintFriends(); return; }
@@ -1347,7 +1376,8 @@ function maybeShowReward() {
   if (!rewardQueue.length || (G && G.status === 'playing' && view === 'game') || !$('#backSheet').hidden) return;
   const x = rewardQueue.shift(), l = LEVELS.find((v) => v.id === x.level.id) || LEVELS[0];
   const prevBack = (myRefs && myRefs.back) || 'classic', nxt = LEVELS.find((v) => v.n > x.n);
-  const hasEmail = me && me.protect === 'email';
+  // the server says whether these rewards can be collected (a confirmed email, or a test player): don't guess from how you sign in
+  const hasEmail = typeof x.email === 'boolean' ? x.email : !!(me && me.protect === 'email');
   const card = $('#backSheetCard');
   const conf = [[8, 4, '#ffc94a', 20], [22, 2, '#ff8a3d', -30], [38, 5, '#6ee7f2', 45], [62, 3, '#e0457b', 10], [76, 6, '#ffc94a', -15], [90, 4, '#8fe0b5', 35], [6, 16, '#e0457b', -40], [92, 15, '#ff8a3d', 25]];
   card.innerHTML = `<span class="grab" aria-hidden="true"></span>
@@ -1359,7 +1389,7 @@ function maybeShowReward() {
       <p class="note" style="margin:0;font-size:15px">You’ve brought ${x.n} friend${x.n === 1 ? '' : 's'} to Last Card.</p>
       <div class="rw-backs">${miniBack(prevBack, 50)}<span aria-hidden="true">→</span>${miniBack(l.back, 70)}</div>
       <p class="note" style="margin:0;font-size:15px"><b style="color:var(--pw-soft)">${BOLT.replace('class="bolt"', 'class="bolt" style="vertical-align:-3px"')} New power: ${POWER_INFO[LVL_POWER[l.id]].name}.</b> ${esc(POWER_INFO[LVL_POWER[l.id]].line)}</p>
-      ${hasEmail ? `<button class="btn gold block" id="rwUse" style="min-height:54px">Use ${BACK_NAMES[l.back]}</button>${l.id !== 'fame' ? `<button class="btn block in-try" id="rwTry">${ICON_BOT}Try ${POWER_INFO[LVL_POWER[l.id]].name} in practice</button>` : ''}<button class="linkbtn" data-close="backSheet" style="min-height:44px;color:var(--soft)">Keep ${BACK_NAMES[prevBack]} for now</button>${l.id !== 'dealer' ? '<p class="note" style="margin:0">You keep your other powers. One power each game.</p>' : ''}`
+      ${hasEmail ? `<button class="btn gold block" id="rwUse" style="min-height:54px">Use ${BACK_NAMES[l.back]}</button>${l.id !== 'fame' ? `<button class="btn block in-try" id="rwTry">${ICON_BOT}Try ${POWER_INFO[LVL_POWER[l.id]].name} in practice</button>` : ''}<button class="linkbtn" data-close="backSheet" style="min-height:44px;color:var(--soft)">Keep ${BACK_NAMES[prevBack]} for now</button>${l.id === 'fame' ? '<p class="note" style="margin:0">You keep Swap, Shield and Wild, and now use two each game.</p>' : l.id !== 'dealer' ? '<p class="note" style="margin:0">You keep your other powers. One power each game.</p>' : ''}`
         : `<button class="btn gold block" id="rwEmail" style="min-height:54px">${me && me.pending ? 'Confirm your email to collect it' : 'Add email to collect it'}</button><p class="note" style="margin:0">Rewards need an email on your account, so they can’t be lost.</p>`}
       ${nxt ? `<p class="note" style="margin:0">${nxt.n - x.n} more friend${nxt.n - x.n === 1 ? '' : 's'} to ${esc(nxt.name)}</p>` : ''}
     </div>`;
@@ -1385,11 +1415,19 @@ document.addEventListener('click', (e) => {
   const b = e.target.closest('[data-goto-home]'); if (b) { b.closest('.toast').remove(); openHome(b.dataset.gotoHome, 'ping'); }
 });
 
+let afterConfirm = null;
+async function confirmFirst(retry) {
+  const r = await send('emailStart', { purpose: 'confirm' }, true);
+  if (!r.ok) { toast(r.error || 'Couldn’t send a code. Try again.'); return; }
+  store('lc-confirm', JSON.stringify({ id: r.id, at: Date.now() }));
+  afterConfirm = retry; openKeep('play', { id: r.id, to: r.to }, 'code');
+}
 async function createTable(from = 'home') {
   closeSheets();
   const r = await withBusy(from === 'rematch' ? null : $('#createBtn'), 'Opening…', () => send('create', { from, hadInvite: !!invitePeek }, true));
   if (r.busy) return false;
   if (r.ok) { clearInvite(); enterGame(r.code); return true; }
+  if (r.needConfirm) { confirmFirst(() => createTable(from)); return false; }
   $('#homeErr').textContent = r.error || 'Couldn’t open your table.';
   return false;
 }
@@ -1399,6 +1437,7 @@ async function playNow(from = 'home') {
   const r = await withBusy(from === 'home' ? $('#playNowBtn') : null, 'Finding…', () => send('playNow', { from }, true));
   if (r.busy) return false;
   if (r.ok) { enterGame(r.code); return true; }
+  if (r.needConfirm) { confirmFirst(() => playNow(from)); return false; }
   $('#pnErr').textContent = r.error || 'Couldn’t start a game. Try again.';
   return false;
 }
@@ -1563,11 +1602,12 @@ function showInvite(info) {
     if (r.ok) { clearInvite(); enterGame(info.code); }
     else if (r.waiting) showWaiting(info, r.host);
     else if (r.needLogin) { me = null; openSignIn(doJoin); }
+    else if (r.needConfirm) confirmFirst(doJoin);
     else if ($('#invErr')) $('#invErr').textContent = r.error || 'Couldn’t join. Try again.';
   };
   const ij = $('#invJoin'); if (ij) ij.onclick = () => needSignIn(doJoin);
   // signed out: pick a username right here; joining follows straight after
-  if (!me && !info.full) { afterSignIn = doJoin; authJoinLabel = joinLabel; resetAuth(); $('#invAuthSlot').appendChild($('#siForm')); renderAuth(); }
+  if (!me && !info.full) { afterSignIn = doJoin; authJoinLabel = joinLabel; resetAuth(); restoreSignup(); $('#invAuthSlot').appendChild($('#siForm')); renderAuth(); }
 }
 
 // waiting for the host to let you in
@@ -1873,6 +1913,9 @@ function render() {
     return;
   }
   renderWatchers(); renderRequests();
+  setTimeout(toastSpot, 0); // the turn box moves (Shield button, stacks): keep toasts clear of it
+  // the power picker closes by itself once it can't be used (turn passed, round over)
+  if (!$('#backSheet').hidden && $('#backSheetCard [data-pw]')) { const ps = powerState(); if (!ps || !ps.myTurn || !ps.usable.length) $('#backSheet').hidden = true; }
   const hn = nameOf(G.host);
   $('#gCode').textContent = G.pn ? 'Play now table' : (hn.charAt(0).toUpperCase() + hn.slice(1)) + '’s table';
   $('#gSub').innerHTML = esc(G.status === 'lobby' ? (G.quick ? (G.quick.startAt ? 'Table ready' : 'Finding players') : G.pn ? 'Lobby' : 'Lobby · ' + (isHost() ? 'you’re the host' : 'hosted by ' + hn)) : G.status === 'over' ? 'Round ' + (G.round || 1) + ' is over' : 'Round ' + (G.round || 1) + ' · ' + (st.stack ? 'Stacking on' : 'No stacking') + (st.drawUntil ? ' · Draw until you can play' : '')) + (G.status === 'playing' ? ' <span class="info" aria-hidden="true">i</span>' : '');
@@ -2162,6 +2205,7 @@ function openKeep(from, preset, startStep) {
         if (r.busy) return;
         if (!r.ok) { err.textContent = r.error || 'That code didn’t work.'; $('#kpCode').value = ''; return; }
         keepInfo.to = r.to || keepInfo.to; me.protect = 'email'; me.pending = null; store('lc-confirm', ''); saveMe(); myRefs = null; track('keep_done', { from }); paint('done'); paintFbDots(); if (G && G.status === 'over') render(); else if (view === 'home') showHome(homeTab);
+        if (afterConfirm) { const f = afterConfirm; afterConfirm = null; setTimeout(() => { $('#keepSheet').hidden = true; f(); }, 900); }
       };
     }
     if (step === 'pin') {
@@ -2269,7 +2313,7 @@ function renderTable() {
   $('#gMain').innerHTML = `
     <div class="center" style="gap:8px;padding-top:4px">
       ${ring}
-      <div class="status wstatus" style="min-height:0"><div class="srow" role="status">${pill}<div class="actions" id="actions"></div></div><span class="hint2">${esc(hint)}</span><p class="lastmove" aria-live="polite">${esc(lastMoveText())}</p></div>
+      <div class="status wstatus" style="min-height:0"><div class="srow" role="status">${pill}<div class="actions" id="actions"></div></div><span class="hint2">${esc(hint)}</span><p class="lastmove ${lastPower() ? 'pw' : ''}" aria-live="polite">${lastPower() ? BOLT : ''}${esc(lastMoveText())}</p></div>
     </div>
     ${seated ? `<div class="handwrap" id="handwrap"><div class="handlabel"><span>Your hand · ${hand.length}</span><span id="swipeHint">${myTurn && G.status === 'playing' ? `<span class="play">${playable} playable</span>` : G.wins[meId] ? G.wins[meId] + '★ wins' : ''}</span></div><button class="scrollbtn l" id="scrL" aria-label="Scroll hand left" hidden>‹</button><div class="hand" id="hand"></div><button class="scrollbtn r" id="scrR" aria-label="Scroll hand right" hidden>›</button></div>`
       : watchPanelHTML()}
@@ -2619,11 +2663,13 @@ function ringHTML(myTurn) {
   const nextU = playing ? G.order[mod(G.turn + (G.dir || 1), n)] : null;
   const RX = 44, RY = 41;
   const pos = (k) => { const a = Math.PI / 2 + (k * 2 * Math.PI) / n; return { x: 50 + RX * Math.cos(a), y: 50 + RY * Math.sin(a), a }; };
+  const lp = lastPower();
   const seats = G.order.map((u, idx) => {
-    const k = mod(idx - base, n), p = pos(k), c = count(u), isMe = u === G.me;
-    const cls = ['seat', playing && u === curU ? 'turn' : '', playing && u === nextU && u !== curU ? 'next' : '', playing && c === 1 ? 'one' : '', !isOnline(u) ? 'off' : '', isMe ? 'me' : ''].join(' ');
-    const sub = !isOnline(u) ? 'Offline' : playing && u === curU ? (isMe ? 'Your turn' : 'Playing') : playing && u === nextU ? 'Next' : playing && c === 1 ? 'Last card!' : G.wins[u] ? G.wins[u] + '★' : '';
-    return `<div class="${cls}" data-u="${esc(u)}" style="left:${p.x.toFixed(2)}%;top:${p.y.toFixed(2)}%"><span class="avw">${av(u, '', false)}<span class="ct" aria-label="${c} cards">${c}</span></span><span class="nm">${isMe ? 'You' : esc(nameOf(u))}</span><span class="sub">${esc(sub)}</span></div>`;
+    const k = mod(idx - base, n), p = pos(k), c = count(u), isMe = u === G.me, glow = lp && lp.u === u && !isMe;
+    const usedPw = G.powers && G.powers.used && G.powers.used[u];
+    const cls = ['seat', playing && u === curU ? 'turn' : '', playing && u === nextU && u !== curU ? 'next' : '', playing && c === 1 ? 'one' : '', !isOnline(u) ? 'off' : '', isMe ? 'me' : '', glow ? 'pwglow' : ''].join(' ');
+    const sub = glow ? '⚡ ' + lp.k : !isOnline(u) ? 'Offline' : playing && u === curU ? (isMe ? 'Your turn' : 'Playing') : playing && u === nextU ? 'Next' : playing && c === 1 ? 'Last card!' : G.wins[u] ? G.wins[u] + '★' : '';
+    return `<div class="${cls}" data-u="${esc(u)}" style="left:${p.x.toFixed(2)}%;top:${p.y.toFixed(2)}%"><span class="avw">${av(u, '', false)}<span class="ct" aria-label="${c} cards">${c}</span>${usedPw ? `<span class="pwu" aria-label="Used ${usedPw.map((x) => POWER_INFO[x] ? POWER_INFO[x].name : x).join(' and ')}">${BOLT}</span>` : ''}</span><span class="nm">${isMe ? 'You' : esc(nameOf(u))}</span><span class="sub">${esc(sub)}</span></div>`;
   }).join('');
   let chev = '';
   if (playing && n > 1) {
@@ -2704,7 +2750,7 @@ function renderHand(hand, myTurn, prevScroll, R) {
   $('#scrR').onclick = () => { el.scrollLeft += el.clientWidth * 0.7; };
   el.onclick = async (e) => {
     const b = e.target.closest('.card'); if (!b) return;
-    if (swapMode) { swapMode = false; const r = await send('power', { kind: 'swap', i: +b.dataset.i }, true); if (!r.ok) { toast(r.error || 'Couldn’t swap that card.'); render(); } return; }
+    if (swapMode) { if (pwBusy) return; swapMode = false; pwBusy = true; const r = await send('power', { kind: 'swap', i: +b.dataset.i }, true); pwBusy = false; if (!r.ok) { toast(r.error || 'Couldn’t swap that card.'); render(); } return; }
     tryPlay(+b.dataset.i, b);
   };
 }
@@ -2761,6 +2807,7 @@ function renderActions() {
   if (seated && G.unsafe && G.unsafe !== meId) b.push(`<button class="btn catch" data-a="catch">Catch ${esc(nameOf(G.unsafe))} · +2</button>`);
   if (seated && !myTurn && turnLeft() === 0) b.push(`<button class="btn sm" data-a="skip">Skip ${esc(nameOf(G.order[G.turn]))}</button>`);
   const ps = powerState();
+  if (swapMode && !(ps && ps.usable.includes('swap'))) swapMode = false;
   if (ps && ps.myTurn) ps.usable.forEach((k) => b.push(`<button class="pwbtn" data-a="pw" data-k="${k}">${BOLT}${k === 'shield' ? 'Shield · take none' : POWER_INFO[k].name}</button>`));
   if (swapMode) { b.length = 0; b.push(`<span class="swapbar">${BOLT}<b>Tap a card to swap it</b><button class="btn sm" data-a="swapcancel">Cancel</button></span>`); }
   el.innerHTML = b.join('');
@@ -3278,11 +3325,12 @@ async function loadTesters() {
   const box = $('#admTesters');
   const r = await send('adminTesters', {}, true);
   if (!r.ok) { box.innerHTML = `<p class="adm-empty">${esc(r.error || 'Couldn’t load test players.')}</p>`; return; }
-  box.innerHTML = r.list.length ? `<ul>${r.list.map((x) => `<li><span class="tt"><b>${esc(x.name)}</b><span>${testerPins[x.key] ? 'PIN <span class="pin">' + testerPins[x.key] + '</span> · write it down, it shows once' : 'Made ' + ago(Date.now() - x.created) + ' ago'}</span></span><button type="button" class="btn sm" data-drop-tester="${esc(x.key)}" aria-label="Remove ${esc(x.name)}">Remove</button></li>`).join('')}</ul>` : '';
+  const lv = (x) => `${x.friends} friend${x.friends === 1 ? '' : 's'}${x.noEmail ? ' · no email' : ''}`;
+  box.innerHTML = r.list.length ? `<ul>${r.list.map((x) => `<li><span class="tt"><b>${esc(x.name)} <span class="note" style="font:600 13px var(--body)">${lv(x)}</span></b><span>${testerPins[x.key] ? 'PIN <span class="pin">' + testerPins[x.key] + '</span> · write it down, it shows once' : 'Made ' + ago(Date.now() - x.created) + ' ago'}</span></span><button type="button" class="btn sm" data-drop-tester="${esc(x.key)}" aria-label="Remove ${esc(x.name)}">Remove</button></li>`).join('')}</ul>` : '';
 }
 $('#admMakeTester').onclick = async (e) => {
   const b = e.currentTarget; b.disabled = true;
-  const r = await send('adminMakeTester', {}, true); b.disabled = false;
+  const r = await send('adminMakeTester', { friends: Number($('#admTLevel').value), noEmail: $('#admTNoEmail').checked }, true); b.disabled = false;
   if (!r.ok) { toast(r.error || 'Couldn’t make one.'); return; }
   testerPins[r.key] = r.pin; loadTesters();
 };

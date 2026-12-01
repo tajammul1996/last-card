@@ -1238,6 +1238,9 @@ html:not(.booted) #home,html:not(.booted) #tabbar{display:none}
 .adm-tlist .tt b{font:700 16px var(--display)}
 .adm-tlist .tt span{font-size:13px;color:var(--muted)}
 .adm-tlist .pin{font:800 18px var(--display);letter-spacing:.12em;color:var(--gold)}
+.adm-tmake{display:flex;flex-direction:column;gap:10px}
+.adm-tchk{display:flex;align-items:center;gap:10px;min-height:44px;font-size:14px;color:var(--soft)}
+.adm-tchk input{width:20px;height:20px;accent-color:var(--gold)}
 .adm-plist h3{margin:14px 0 6px;font:800 12px var(--body);letter-spacing:.1em;text-transform:uppercase;color:var(--muted)}
 .adm-plist h3:first-child{margin-top:0}
 .adm-plist ul{list-style:none;margin:0;padding:0;display:flex;flex-direction:column;gap:6px}
@@ -1354,6 +1357,15 @@ html:not(.booted) #home,html:not(.booted) #tabbar{display:none}
 @keyframes pwpulse{50%{box-shadow:0 0 0 3px var(--pw),0 0 34px rgba(182,156,255,.9)}}
 .qavw .pwu{position:absolute;right:-6px;bottom:-6px;width:16px;height:16px;border-radius:999px;background:var(--pw);color:var(--pw-ink);display:grid;place-items:center;border:2px solid var(--felt)}
 .qavw .pwu .bolt{width:9px;height:9px}
+.seat .avw .pwu{position:absolute;right:-6px;bottom:-6px;width:18px;height:18px;border-radius:999px;background:var(--pw);color:var(--pw-ink);display:grid;place-items:center;border:2px solid var(--felt)}
+.seat .avw .pwu .bolt{width:10px;height:10px}
+.seat.pwglow .av{box-shadow:0 0 0 3px var(--pw),0 0 24px rgba(182,156,255,.7)}
+.seat.pwglow .sub{color:var(--pw-soft)!important;font-weight:800}
+.lastmove.pw{color:var(--pw-soft);font-weight:800;display:flex;align-items:center;justify-content:center;gap:4px}
+.lastmove.pw .bolt{width:14px;height:14px;color:var(--pw)}
+/* the "Swapped in" / "Just drawn" tag stays on screen on the first and last card of the fan */
+.handwrap.q2 .hand.fan .hcard.fresh:first-child::before{left:4px;transform:none}
+.handwrap.q2 .hand.fan .hcard.fresh:last-child::before{left:auto;right:4px;transform:none}
 .pickrow{display:flex;align-items:center;gap:12px;width:100%;min-height:64px;padding:8px 12px;border-radius:16px;background:rgba(245,239,227,.05);border:1px solid rgba(245,239,227,.1);color:inherit;font:inherit;text-align:left;box-sizing:border-box}
 .pickrow .t{flex:1;display:flex;flex-direction:column;gap:2px}.pickrow .t b{font-size:16px;display:flex;align-items:center;gap:6px}.pickrow .t b .bolt{width:15px;height:15px;color:var(--pw)}.pickrow .t span{font-size:13px;color:var(--muted)}
 .pickrow.off{opacity:.5}
@@ -1515,10 +1527,16 @@ html:not(.booted) #home,html:not(.booted) #tabbar{display:none}
           <div id="admPlayers" class="adm-plist"></div>
         </section>
         <section class="adm-sec adm-box" data-sec="players" aria-labelledby="admXT">
-          <div class="adm-sh"><h2 id="admXT">Test players</h2><span class="note">every power on</span></div>
+          <div class="adm-sh"><h2 id="admXT">Test players</h2><span class="note">pick a level</span></div>
           <p class="note" style="margin:0 0 10px">Sign in with the name and PIN. Their games don’t count in Ranks, friend counts or new players.</p>
           <div id="admTesters" class="adm-tlist"></div>
-          <button type="button" class="btn gold sm" id="admMakeTester">Make a test player</button>
+          <div class="adm-tmake">
+            <label class="fld" for="admTLevel">Level
+              <select id="admTLevel" class="inp"><option value="0">0 friends · no powers</option><option value="1">1 friend · Dealer · Swap</option><option value="3">3 friends · Table Boss · + Shield</option><option value="10">10 friends · Legend · + Wild</option><option value="50" selected>50 friends · Hall of Fame · Double</option></select>
+            </label>
+            <label class="adm-tchk"><input type="checkbox" id="admTNoEmail"> No email (to try “add email to collect it”)</label>
+            <button type="button" class="btn gold sm" id="admMakeTester">Make a test player</button>
+          </div>
         </section>
         <section class="adm-sec adm-box" data-sec="chat" aria-labelledby="admCT"><div class="adm-sh"><h2 id="admCT">Chat</h2><span class="note">every table, last 14 days</span></div><ul class="adm-chat" id="admChat"></ul></section>
         <section class="adm-sec adm-box" data-sec="usage" aria-labelledby="admUT"><h2 id="admUT">Usage</h2><div id="admUsage"></div></section>

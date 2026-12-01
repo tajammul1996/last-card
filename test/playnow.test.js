@@ -120,6 +120,21 @@ async function playOut(people, ms = 60000) {
   await until(() => D.view.status === 'playing', 9000, 'own table dealt');
   assert(D.view.order.length === 4 && !D.view.pn, 'own table, 4 seats');
 
+  // regression: at your own table the fill is one-time; friends who arrive take the seats and nobody refills them
+  await playOut([D]); await until(() => D.view.status === 'over', 4000, 'own table round over');
+  const ownCode = D.view.code;
+  for (const [p, n] of [[B, 'pn_ben'], [C, 'pn_cat']]) { assert((await p.call('join', { code: ownCode })).ok, n + ' joins the friend table'); }
+  await D.call('ready', { on: true }); await B.call('ready', { on: true }); await C.call('ready', { on: true });
+  await until(() => D.view.status === 'playing' && D.view.round === 2, 8000, 'own table round 2');
+  const comp = () => D.view.players.filter((p) => Bots.NAME_SET.has(p.name)).length;
+  assert(D.view.order.length === 4 && comp() === 1, 'friends took two seats, one computer player left: ' + comp());
+  const t3 = tables.get(ownCode); for (const p of [...t3.players.values()].filter((x) => x.bot)) p.bot.stay = 0; // it leaves after this round
+  await playOut([D, B, C]); await until(() => D.view.status === 'over', 4000, 'round 2 over');
+  await until(() => comp() === 0, 4000, 'the computer player leaves the table');
+  await D.call('ready', { on: true }); await B.call('ready', { on: true }); await C.call('ready', { on: true });
+  await until(() => D.view.status === 'playing' && D.view.round === 3, 12000, 'own table round 3');
+  assert(comp() === 0 && D.view.order.length === 3 && !t3.botMode, 'the last computer player left and was not replaced: a friends’ table again');
+
   console.log('play now: smart moves, human pace, skill from form, fills to 4, looks like people, wins count, theirs don’t, waits when you’re away, same table for two, cancel, fill own table: ok');
   process.exit(0);
 })().catch((e) => { console.error('play now test FAILED:', e.message); process.exit(1); });

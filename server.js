@@ -221,7 +221,7 @@ function serialize(t) {
 }
 function deserialize(d) {
   const t = { code: d.code, created: d.created, lastActive: d.lastActive || Date.now(), rev: d.rev || 0, names: d.names || {}, chat: d.chat || [], s: d.s, players: new Map(), home: d.home || null, homeName: d.homeName || null,
-    quick: d.quick || null, botMode: !!d.botMode, pn: !!d.pn };
+    quick: d.quick || null, botMode: !!d.botMode && (!!d.pn || (d.players || []).some((p) => p.bot)), pn: !!d.pn };
   for (const p of d.players || []) t.players.set(p.id, { ...p, sockets: new Set() });
   return t;
 }
@@ -345,7 +345,8 @@ function trackRounds(t) {
     const rs = t.rs || {};
     for (const id of s.order) trackPlayer(t, t.players.get(id), 'round_finished', {
       won: s.winner === id, round: s.round, players: s.order.length, seconds: rs.at ? Math.round((Date.now() - rs.at) / 1000) : null,
-      plays: rs.plays || 0, draws: rs.draws || 0, calls: rs.calls || 0, catches: rs.catches || 0, idle_skips: rs.idle_skips || 0,
+      plays: rs.plays || 0, draws: rs.draws || 0, calls: rs.calls || 0, catches: rs.catches || 0, idle_skips: rs.idle_skips || 0, powers: rs.powers || 0,
+      used_power: !!(s.powers && s.powers[id] && s.powers[id].used.length),
     });
   }
 }
@@ -592,11 +593,14 @@ function startQuick(t) {
   }
 }
 // before each deal: one seat per person, computer players fill the rest up to QUICK_SEATS
+// Play now tables keep their seats full. At your own table, "Start with players online" fills the seats once:
+// computer players make room for friends who arrive and aren't replaced, and when the last one leaves it's a friends' table again.
 function settleBots(t) {
   const need = Math.max(0, QUICK_SEATS - humans(t).length);
   const bots = [...t.players.values()].filter((p) => p.bot).sort((a, b) => b.bot.rounds - a.bot.rounds);
   while (bots.length > need) dropBot(t, bots.shift());
-  for (let k = bots.length; k < need; k++) addBot(t);
+  if (t.pn) for (let k = bots.length; k < need; k++) addBot(t);
+  if (!t.pn && ![...t.players.values()].some((p) => p.bot)) t.botMode = false;
 }
 function skillOf(t) {
   if (t.skillRound !== t.s.round) { t.skillRound = t.s.round; t.skill = Bots.skillFor(humans(t).map((p) => forms.get(p.account))); }
@@ -682,6 +686,7 @@ function botsAfterRound(t) {
       later(t, Bots.rnd(2000, 5000), () => {
         if (t.s.status !== 'over' || !t.players.has(b.id)) return;
         dropBot(t, b);
+        if (!t.pn) { if (![...t.players.values()].some((p) => p.bot)) t.botMode = false; return; } // own table: not replaced
         const need = QUICK_SEATS - t.players.size;
         if (need > 0 && humans(t).length) later(t, Bots.rnd(2000, 6000), () => {
           if (t.s.status !== 'over' || t.players.size >= QUICK_SEATS || !humans(t).length) return;
@@ -720,15 +725,15 @@ function recordRound(t, game) {
 
 // ---------- friend rewards: count a brought friend after their first finished game ----------
 const refDone = new Set(); // accounts already checked: no inviter, or already counted
-function creditFriends(keys) {
+function creditFriends(keys, onlyIfPlayed) {
   for (const k of keys) {
     if (refDone.has(k)) continue;
-    Accounts.creditRef(k).then((res) => {
+    Accounts.creditRef(k, { onlyIfPlayed }).then((res) => {
       refDone.add(k);
       if (!res) return;
       refreshPerks(res.ref);
       const socks = socketsOf(res.ref);
-      for (const sk of socks) sk.emit('friendCounted', { friend: res.friend, n: res.n, level: res.level });
+      for (const sk of socks) sk.emit('friendCounted', { friend: res.friend, n: res.n, level: res.level, email: res.email });
       if (!socks.length) sendPush(res.ref, res.level
         ? { title: `You’re a ${res.level.name}`, body: `${res.friend} finished their first game. You’ve brought ${res.n} friend${res.n === 1 ? '' : 's'} and unlocked a new card back.`, tag: 'lc-reward' }
         : { title: `${res.friend} finished their first game`, body: `That’s ${res.n} friends you’ve brought to Last Card.`, tag: 'lc-reward' });
@@ -813,6 +818,14 @@ io.on('connection', (socket) => {
     ack({ ok: false, needLogin: true, error: 'Sign in with your name and PIN first.' });
     return false;
   };
+  // accounts made before email was required may still have an unconfirmed email: they confirm before their next game
+  const needConfirmed = (ack) => {
+    const a = socket.data.account;
+    if (!a || !a.pending || !Accounts.emailOn()) return true;
+    track('confirm_required', {});
+    ack({ ok: false, needConfirm: true, to: a.pending, error: 'Confirm your email to play. We’ll send you a code.' });
+    return false;
+  };
   const peek = (t) => {
     const host = t.players.get(t.s.host);
     return {
@@ -859,19 +872,20 @@ io.on('connection', (socket) => {
     socket.data.logins = (socket.data.logins || []).filter((x) => now - x < 60_000);
     if (socket.data.logins.length >= 12) return ack({ ok: false, error: 'Too many tries. Wait a minute.' });
     socket.data.logins.push(now);
+    if (Accounts.emailOn() && (mode === 'guest' || mode === 'new')) return ack({ ok: false, needSignup: true, error: 'New here? Sign up with a username and your email.' });
     const r = mode === 'reset' ? await Accounts.setNewPin(name, pin) : await Accounts.login(name, pin, mode === 'guest' ? 'guest' : mode === 'new' ? 'new' : 'back');
     if (!r.ok) {
       track('signin_failed', { reason: r.taken ? 'taken' : r.notFound ? 'not_found' : mode === 'reset' && /expired/i.test(r.error || '') ? 'expired_reset' : /Too many/i.test(r.error || '') ? 'locked' : /Wrong PIN/i.test(r.error || '') ? 'wrong_pin' : 'other', method: mode === 'new' ? 'new' : mode === 'reset' ? 'reset' : 'back' });
       return ack(r);
     }
-    socket.data.account = { key: r.key, name: r.name, since: r.since || 0, protect: r.protect, tester: !!r.tester };
+    socket.data.account = { key: r.key, name: r.name, since: r.since || 0, protect: r.protect, pending: r.pending || null, tester: !!r.tester };
     noteTester(socket.data.account);
     if (!isAdmin(socket)) { Analytics.link(r.key, socket.data.token); track('signed_in', { method: r.newPin ? 'reset' : r.created ? (mode === 'guest' ? 'new_username' : 'new') : 'back', known_on_device: Number(known) || 0 }); }
     Accounts.markActive(r.key).catch(() => {}); Accounts.addDevice(socket.data.token, r.key).catch(() => {});
     if (r.created) Accounts.bumpStat('signups').catch(() => {});
     const c = ctx();
     if (c && adoptSeat(c.t, c.p)) broadcast(c.t);
-    ack({ ok: true, session: r.session, name: r.name, key: r.key, slug: Accounts.slugOf(r.key), protect: r.protect || 'pin', created: r.created, newPin: !!r.newPin, last: lastFor(), admin: isAdmin(socket), tester: isTester(socket) });
+    ack({ ok: true, session: r.session, name: r.name, key: r.key, slug: Accounts.slugOf(r.key), protect: r.protect || 'pin', pending: r.pending || null, created: r.created, newPin: !!r.newPin, last: lastFor(), admin: isAdmin(socket), tester: isTester(socket) });
   });
 
   // ---- email: add one to keep your username; sign in on any phone with a code ----
@@ -890,22 +904,24 @@ io.on('connection', (socket) => {
     ack(r);
   });
   // a new player: username + email. later = joining a friend's table, so play first and confirm after the round
-  on('signupStart', async ({ name, email, later, ref }, ack) => {
+  // sign-up: a code to the email first; the account is made when the code is right (emailVerify)
+  on('signupStart', async ({ name, email, ref, invited }, ack) => {
     if (!emailLimit('emailStarts', 6)) return ack({ ok: false, error: 'Too many tries. Wait a few minutes.' });
-    const r = await Accounts.signupStart({ name, email, later: !!later, ref: ref && typeof ref === 'object' ? { by: ref.by, host: ref.host } : null, token: socket.data.token }).catch((e) => { console.error('signup', e.message); return { ok: false, error: 'Something went wrong. Try again.' }; });
-    if (!r.ok) { track('signup_failed', { reason: r.emailTaken ? 'email_taken' : r.taken ? 'name_taken' : r.field || 'other' }); return ack(r); }
-    if (!r.session) { track('signup_code_sent', {}); return ack(r); }
-    socket.data.account = { key: r.key, name: r.name, since: r.since || 0, protect: r.protect, pending: r.pending };
-    if (!isAdmin(socket)) { Analytics.link(r.key, socket.data.token); track('signed_in', { method: 'new_email_later', known_on_device: 0 }); }
-    Accounts.markActive(r.key).catch(() => {}); Accounts.addDevice(socket.data.token, r.key).catch(() => {});
-    Accounts.bumpStat('signups').catch(() => {});
-    ack({ ok: true, session: r.session, name: r.name, key: r.key, slug: Accounts.slugOf(r.key), protect: r.protect, pending: r.pending, created: true, confirm: r.confirm, last: lastFor(), admin: isAdmin(socket) });
+    const r = await Accounts.signupStart({ name, email, ref: ref && typeof ref === 'object' ? { by: ref.by, host: ref.host } : null }).catch((e) => { console.error('signup', e.message); return { ok: false, error: 'Something went wrong. Try again.' }; });
+    if (!r.ok) { track('signup_failed', { reason: r.emailTaken ? 'email_taken' : r.taken ? 'name_taken' : r.field || 'other', invited: !!invited }); return ack(r); }
+    track('signup_code_sent', { invited: !!invited });
+    ack(r);
   });
   on('emailVerify', async ({ id, code, known }, ack) => {
     if (!emailLimit('emailVerifies', 25)) return ack({ ok: false, error: 'Too many tries. Wait a few minutes.' });
     const r = await Accounts.emailVerify({ id, code, key: socket.data.account && socket.data.account.key, token: socket.data.token }).catch(() => ({ ok: false, error: 'Something went wrong. Try again.' }));
     if (!r.ok) { track('email_code_failed', {}); return ack(r); }
-    if (r.added) { socket.data.account.protect = 'email'; socket.data.account.pending = null; refreshPerks(socket.data.account.key); track('email_added', {}); return ack(r); }
+    if (r.added) {
+      const k = socket.data.account.key;
+      socket.data.account.protect = 'email'; socket.data.account.pending = null; refreshPerks(k); track('email_added', {});
+      refDone.delete(k); creditFriends([k], true);
+      return ack(r);
+    }
     socket.data.account = { key: r.key, name: r.name, since: r.since || 0, protect: r.protect, pending: r.pending };
     if (!isAdmin(socket)) { Analytics.link(r.key, socket.data.token); track('signed_in', { method: r.created ? 'new_email' : 'email', known_on_device: Number(known) || 0 }); }
     if (r.created) Accounts.bumpStat('signups').catch(() => {});
@@ -1148,7 +1164,7 @@ io.on('connection', (socket) => {
 
   on('create', ({ from, hadInvite }, ack) => {
     if (!socket.data.token) return ack({ ok: false, error: 'Not ready yet. Try again.' });
-    if (!needAccount(ack)) return;
+    if (!needAccount(ack) || !needConfirmed(ack)) return;
     if (tables.size >= MAX_TABLES) return ack({ ok: false, error: 'The server is full right now. Try again later.' });
     const akey = socket.data.account.key;
     // you have one table: if it's still open, go back to it (sitting down again if you'd left)
@@ -1186,6 +1202,7 @@ io.on('connection', (socket) => {
     if (!t) return ack({ ok: false, error: `No table with code ${code}. It may have ended. Ask for a new link.` });
     const mine = findSeat(t);
     if (mine) { adoptSeat(t, mine); attach(socket, t, mine); track('table_joined', { via: 'rejoin', as: t.s.order.includes(mine.id) || t.s.status === 'lobby' ? 'player' : 'watcher', table_status: t.s.status }); return ack({ ok: true, code }); }
+    if (!needConfirmed(ack)) return;
     if (t.players.size >= MAX_PLAYERS) return ack({ ok: false, error: 'That table is full (10 players).' });
     const akey = socket.data.account.key;
     if (t.s.settings && t.s.settings.approve && !(t.allowed && t.allowed.has(akey))) {
@@ -1215,7 +1232,7 @@ io.on('connection', (socket) => {
   // Play now: sit at a table that is still filling, or start one. Seats left empty after QUICK_WAIT_MS go to computer players.
   on('playNow', (_, ack) => {
     if (!socket.data.token) return ack({ ok: false, error: 'Not ready yet. Try again.' });
-    if (!needAccount(ack)) return;
+    if (!needAccount(ack) || !needConfirmed(ack)) return;
     const akey = socket.data.account.key;
     const old = ctx();
     if (old && old.t.pn && old.s.status === 'lobby') return ack({ ok: true, code: old.t.code });
@@ -1323,9 +1340,9 @@ io.on('connection', (socket) => {
     if (!isAdmin(socket)) return ack({ ok: false, error: 'Not allowed.' });
     try { const list = await Accounts.testers(); list.forEach((x) => TESTERS.add(x.key)); ack({ ok: true, list }); } catch (e) { ack({ ok: false, error: 'Couldn’t load test players.' }); }
   });
-  on('adminMakeTester', async (_, ack) => {
+  on('adminMakeTester', async ({ friends, noEmail } = {}, ack) => {
     if (!isAdmin(socket)) return ack({ ok: false, error: 'Not allowed.' });
-    const r = await Accounts.makeTester().catch(() => ({ ok: false, error: 'Couldn’t make one. Try again.' }));
+    const r = await Accounts.makeTester({ friends, noEmail: !!noEmail }).catch(() => ({ ok: false, error: 'Couldn’t make one. Try again.' }));
     if (r.ok) TESTERS.add(r.key);
     ack(r);
   });
@@ -1473,6 +1490,7 @@ io.on('connection', (socket) => {
     const c = ctx(); if (!c || !E.POWERS[kind] || (kind === 'swap' && !Number.isInteger(i))) return ack({ ok: false });
     const ok = act(c.t, (s) => E.applyPower(s, c.me, kind, i));
     if (ok) { roundStat(c.t, 'powers'); track('power_used', { power: kind }); }
+    else track('action_refused', { action: 'power', power: kind, error: c.s.status !== 'playing' ? 'round_not_running' : c.s.order[c.s.turn] !== c.me ? 'not_your_turn' : c.s.settings && c.s.settings.powers === false ? 'powers_off' : !(c.s.powers && c.s.powers[c.me]) ? 'no_power' : c.s.powers[c.me].left < 1 ? 'used_up' : 'not_now' });
     ack({ ok, error: ok ? null : 'You can’t use that power right now.' });
   });
   on('draw', (_, ack) => {
@@ -1663,4 +1681,4 @@ process.on('SIGTERM', () => shutdown('SIGTERM'));
 process.on('SIGINT', () => shutdown('SIGINT'));
 
 const ready = Promise.all([connectStore(), Accounts.init(process.env.STORE_URL || process.env.REDIS_URL)]).then(setupPush).then(() => new Promise((r) => server.listen(PORT, () => { console.log(`Last Card ${BUILD} listening on :${PORT}`); r(); })));
-module.exports = { server, io, tables, ready, flush };
+module.exports = { server, io, tables, ready, flush, _broadcast: (t) => broadcast(t) }; // _broadcast: QA scripts that set up a state by hand

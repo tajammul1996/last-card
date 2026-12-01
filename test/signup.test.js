@@ -5,6 +5,7 @@ process.env.RATE_LIMIT = 100000;
 process.env.EMAIL_TEST = '1';
 delete process.env.REDIS_URL; delete process.env.STORE_URL;
 const { ready } = require('../server.js');
+const Accounts = require('../accounts.js');
 const Mailer = require('../mailer');
 const { io } = require('socket.io-client');
 const URL = 'http://localhost:3989';
@@ -77,15 +78,18 @@ async function playRound(host, players) {
   const v = await amy.call('emailVerify', { id: r.id, code: lastCode('amy@x.com') });
   assert(v.ok && v.created && v.protect === 'email' && v.name === 'su_amy', 'amy is in');
 
-  // an invited player plays first: account now, email confirmed after the round
-  r = await ben.call('signupStart', { name: 'su_ben', email: 'ben@x.com', later: true, ref: { by: 'su_amy', host: 'su_host' } });
-  assert(r.ok && r.session && r.protect === 'none' && /^b•/.test(r.pending) && r.confirm && r.confirm.id, 'ben plays first: ' + JSON.stringify(r));
-  const hb = await ben.call('hello', { token: ben.token, session: r.session });
-  assert(hb.account.pending, 'pending email comes back on hello');
+  // an invited player confirms the code before sitting down: no account, no seat, until then
+  r = await ben.call('signupStart', { name: 'su_ben', email: 'ben@x.com', later: true, invited: true, ref: { by: 'su_amy', host: 'su_host' } });
+  assert(r.ok && r.id && !r.session, 'invited: code first, "later" is ignored: ' + JSON.stringify(r));
+  assert(!(await ben.call('join', { code: 'ABCD' })).ok, 'no seat before the code');
+  r = await ben.call('emailVerify', { id: r.id, code: lastCode('ben@x.com') });
+  assert(r.ok && r.created && r.protect === 'email' && !r.pending, 'ben is in with a confirmed email');
+  // no way around it: username-only accounts are refused while email is on
+  const g = await ben.call('login', { name: 'su_sneaky', mode: 'guest' });
+  assert(!g.ok && g.needSignup, 'no username-only accounts');
 
   // the same phone as the inviter doesn't count
-  r = await twin.call('signupStart', { name: 'su_twin', email: 'twin@x.com', later: true, ref: { host: 'su_host' } });
-  assert(r.ok, 'twin made');
+  await signUp(twin, 'su_twin', 'twin@x.com', { host: 'su_host' });
 
   // before any game: brought, not counted
   let f = await host.call('myFriends');
@@ -127,19 +131,32 @@ async function playRound(host, players) {
   // the host can switch powers off between rounds
   assert(!(await host.call('setting', { key: 'powers' })).ok, 'not mid-round');
 
-  // rewards need an email: ben has a count but no confirmed email yet
-  await sleep(50);
-  f = await ben.call('myFriends');
-  assert(f.ok && !f.email && f.backs.length === 1, 'no email, no rewards yet');
-  // ben confirms his email with the code from sign-up
-  const cf = await ben.call('emailVerify', { id: (await ben.call('emailStart', { purpose: 'confirm' })).id, code: lastCode('ben@x.com') });
-  assert(cf.ok && cf.added, 'ben confirmed his email');
+  // an account from before email was required, still unconfirmed: confirms before its next game
+  await Accounts._legacy('su_old', { pendingEmail: 'old@x.com', ref: 'su_host', refAt: Date.now() });
+  const old = phone(); await old.ready;
+  const lo = await old.call('login', { name: 'su_old', pin: '1234', mode: 'back' });
+  assert(lo.ok && lo.pending, 'old account signs in, email still pending');
+  for (const ev of ['create', 'playNow']) { const x = await old.call(ev); assert(!x.ok && x.needConfirm, ev + ' asks to confirm first: ' + JSON.stringify(x)); }
+  const x2 = await old.call('join', { code }); assert(!x2.ok && x2.needConfirm, 'joining asks to confirm first');
+  const cf = await old.call('emailVerify', { id: (await old.call('emailStart', { purpose: 'confirm' })).id, code: lastCode('old@x.com') });
+  assert(cf.ok && cf.added, 'old account confirmed');
+  assert((await old.call('join', { code })).ok, 'then it can play');
 
   // Inviters ranking
   const inv = await host.call('inviters');
   assert(inv.ok && inv.rows.length === 2 && inv.rows.every((x) => x.n === 1) && inv.mine && inv.mine.n === 1, 'inviters: ' + JSON.stringify(inv));
 
+  // a friend who finished a game before confirming counts once they confirm (and not before)
+  await Accounts._legacy('su_late', { pendingEmail: 'late@x.com', ref: 'su_ben', refAt: Date.now() });
+  const late = phone(); await late.ready; await late.call('login', { name: 'su_late', pin: '1234', mode: 'back' });
+  await Accounts.creditRef(Accounts.keyOf('su_late')); // as if a round just finished
+  assert((await ben.call('myFriends')).n === 0, 'not counted while unconfirmed');
+  const lc = await late.call('emailVerify', { id: (await late.call('emailStart', { purpose: 'confirm' })).id, code: lastCode('late@x.com') });
+  assert(lc.ok && lc.added, 'late confirmed'); await sleep(150);
+  const fb = await ben.call('myFriends');
+  assert(fb.n === 1 && ben.events.some((e) => e.friend === 'su_late'), 'counted once confirmed, ben told: ' + JSON.stringify(fb));
+
   // admin list shows who brought them
-  console.log('signup + friend rewards: email first, held names, typo-proof checks, play first then confirm, referrals by sharer or host, same phone skipped, counted once after a game, levels, backs, inviters: ok');
+  console.log('signup + friend rewards: email first, held names, typo-proof checks, invited confirm the code before sitting down, no username-only accounts, old unconfirmed accounts confirm before playing, friends count once confirmed, referrals by sharer or host, same phone skipped, counted once after a game, levels, backs, inviters: ok');
   process.exit(0);
 })().catch((e) => { console.error('signup test FAILED:', e.message); process.exit(1); });

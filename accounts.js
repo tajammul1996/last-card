@@ -75,6 +75,7 @@ async function incrFail(k) {
 async function zincr(k, member, by) {
   if (r) return r.zIncrBy(k, by, member);
   const z = mem.z.get(k) || new Map(); mem.z.set(k, z); z.set(member, (z.get(member) || 0) + by);
+  return z.get(member);
 }
 async function expire(k, sec) { if (r) await r.expire(k, sec); }
 async function hset(k, field, v) {
@@ -308,7 +309,8 @@ async function sendCode(email, name, payload) {
 // The username is held for 10 minutes while they find the code. Invited players (their friends are waiting)
 // get the account straight away with the email marked "to confirm", and type the code after their first round.
 const holdKey = (key) => 'lc:hold:' + key;
-async function signupStart({ name: rawName, email: rawEmail, later, ref, token }) {
+// Every new account confirms its email first: a code, then the account (no "add it later", invited or not).
+async function signupStart({ name: rawName, email: rawEmail, ref }) {
   if (!Mailer.enabled()) return { ok: false, error: 'Email sign-up isn’t switched on yet.' };
   const name = cleanName(rawName);
   if (!NEW_NAME_RE.test(name)) return { ok: false, field: 'name', error: /\s/.test(name) ? 'No spaces in usernames.' : NEW_NAME_ERR, fix: fixName(name) };
@@ -320,15 +322,6 @@ async function signupStart({ name: rawName, email: rawEmail, later, ref, token }
   if (owner) { const oa = await get(K.acct(owner)); return { ok: false, field: 'email', emailTaken: true, owner: oa ? oa.name : null, error: oa ? `This email already belongs to @${oa.name}.` : 'That email is already on another username.' }; }
   const held = await get(holdKey(key));
   if (held && held !== email) return { ok: false, field: 'name', taken: true, error: `@${name} was just picked by someone else.`, suggestions: await suggestNames(name) };
-  if (later) {
-    const fresh = { name, created: Date.now(), pendingEmail: email };
-    await attachRef(fresh, key, ref, token);
-    if (!(await set(K.acct(key), fresh, { nx: true }))) return { ok: false, field: 'name', taken: true, error: `@${name} was just taken. Pick another.`, suggestions: await suggestNames(name) };
-    noteJoined(key, fresh.created);
-    const sent = await sendCode(email, name, { purpose: 'add', key }).catch(() => ({ ok: false }));
-    const sess = await newSession(key, fresh, true);
-    return { ...sess, confirm: sent.ok ? { id: sent.id, to: sent.to } : { to: maskEmail(email) } };
-  }
   const sent = await sendCode(email, name, { purpose: 'signup', key, name, ref: ref || null });
   if (!sent.ok) return sent;
   await set(holdKey(key), email, { ex: CODE_TTL });
@@ -633,18 +626,24 @@ async function attachRef(acct, newKey, ref, token) {
   }
 }
 /** A player finished a game: if someone brought them and it hasn't counted yet, count it now. */
-async function creditRef(key) {
+async function creditRef(key, { onlyIfPlayed } = {}) {
   const a = await get(K.acct(key));
   if (!a || !a.ref || a.refDone) return null;
+  if (onlyIfPlayed && !a.refPlayed) return null;
+  // a friend counts once they've finished a game AND confirmed their email (no farming with made-up emails)
+  if (!a.email && !a.tester) { if (!a.refPlayed) { a.refPlayed = Date.now(); await set(K.acct(key), a); } return null; }
   a.refDone = Date.now(); await set(K.acct(key), a);
-  await zincr(K_BROUGHT, a.ref, 1);
-  const n = Math.round(await zscore(K_BROUGHT, a.ref));
+  // the new total comes back from the increment itself: two friends finishing the same game get 1 and 2, not 2 and 2
+  const n = Math.round(Number(await zincr(K_BROUGHT, a.ref, 1)));
   const lv = LEVELS.find((x) => x.n === n) || null;
-  return { ref: a.ref, friend: a.name, n, level: lv };
+  const inv = await get(K.acct(a.ref));
+  return { ref: a.ref, friend: a.name, n, level: lv, email: !!(inv && hasMail(inv)) };
 }
-// Test players (made from Admin → Players) count as 50 friends with an email, so every power and back is on.
-const friendsOf = async (a, key) => (a.tester ? 50 : Math.round(await zscore(K_BROUGHT, key)));
-const hasMail = (a) => !!(a.email || a.tester);
+// Test players (made from Admin → Players) count as the friends the admin picked (0, 1, 3, 10 or 50; 50 by default)
+// and as having a confirmed email, unless made with "no email" to try the add-your-email path.
+const TEST_LEVELS = [0, 1, 3, 10, 50];
+const friendsOf = async (a, key) => (a.tester ? (TEST_LEVELS.includes(a.testFriends) ? a.testFriends : 50) : Math.round(await zscore(K_BROUGHT, key)));
+const hasMail = (a) => !!(a.email || (a.tester && !a.testNoEmail));
 async function perksOf(key) {
   const a = await get(K.acct(key)); if (!a) return { n: 0, lvl: null, back: 'classic', email: false };
   const n = await friendsOf(a, key), lv = hasMail(a) ? levelOf(n) : null;
@@ -684,17 +683,17 @@ const TESTERS = 'testers';
 async function testers() {
   const keys = (await meta(TESTERS)) || [];
   const accts = await Promise.all(keys.map((k) => get(K.acct(k))));
-  return keys.map((k, i) => accts[i] && accts[i].tester ? { key: k, name: accts[i].name, created: accts[i].created || 0 } : null).filter(Boolean);
+  return keys.map((k, i) => accts[i] && accts[i].tester ? { key: k, name: accts[i].name, created: accts[i].created || 0, friends: TEST_LEVELS.includes(accts[i].testFriends) ? accts[i].testFriends : 50, noEmail: !!accts[i].testNoEmail } : null).filter(Boolean);
 }
-async function makeTester() {
+async function makeTester({ friends, noEmail } = {}) {
   const chars = 'abcdefghjkmnpqrstuvwxyz23456789';
   for (let tries = 0; tries < 8; tries++) {
     const name = 'test_' + Array.from({ length: 4 }, () => chars[crypto.randomInt(chars.length)]).join(''), key = keyOf(name);
     const pin = String(crypto.randomInt(10000)).padStart(4, '0'), salt = crypto.randomBytes(12).toString('hex');
-    const acct = { name, salt, hash: await hashPin(pin, salt), created: Date.now(), tester: true };
+    const acct = { name, salt, hash: await hashPin(pin, salt), created: Date.now(), tester: true, testFriends: TEST_LEVELS.includes(Number(friends)) ? Number(friends) : 50, ...(noEmail ? { testNoEmail: true } : {}) };
     if (!(await set(K.acct(key), acct, { nx: true }))) continue;
     const keys = (await meta(TESTERS)) || []; keys.push(key); await setMeta(TESTERS, keys.slice(-20));
-    return { ok: true, key, name, pin };
+    return { ok: true, key, name, pin, friends: acct.testFriends, noEmail: !!acct.testNoEmail };
   }
   return { ok: false, error: 'Couldn’t make one. Try again.' };
 }
@@ -757,6 +756,7 @@ const persistent = () => !!r;
 async function close() { if (r) { try { await flushChat(); await r.quit(); } catch (e) {} } }
 
 // tests only: an account made under the older rules (names with spaces, PIN 1234)
-async function _legacy(name) { const salt = 'testsalt'; await set(K.acct(keyOf(name)), { name, salt, hash: await hashPin('1234', salt), created: Date.now() }); }
+// tests: an account as older versions made it (PIN 1234), with any extra fields (pendingEmail, ref, …)
+async function _legacy(name, extra = {}) { const salt = 'testsalt'; await set(K.acct(keyOf(name)), { name, salt, hash: await hashPin('1234', salt), created: Date.now(), ...extra }); }
 
 module.exports = { _legacy, emailStart, emailVerify, setPinOnce, accountInfo, emailOn: () => Mailer.enabled(), slugOf, findBySlug, nameOfKey, noteMates, mates, isMate, init, login, checkName, fromSession, logout, recordResult, leaderboard, keyOf, persistent, close, savePush, pushSubs, dropPush, meta, setMeta, logChat, chatLog, allowPinReset, setNewPin, fbCreate, fbGet, fbList, fbUpdate, fbTodo, FB_STATUS, bumpStat, markActive, stats, newPlayers, signupStart, addDevice, creditRef, perksOf, setBack, myFriends, inviters, formOf, noteForm, testers, makeTester, dropTester, LEVELS, GAMES };

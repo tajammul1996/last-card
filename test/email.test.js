@@ -1,4 +1,4 @@
-// Usernames (3+ characters, no spaces; older names keep working), playing with just a username,
+// Usernames (3+ characters, no spaces; older names keep working), older username-only accounts,
 // adding an email with a code, and signing in on another phone by username or email.
 process.env.PORT = 3992;
 process.env.RATE_LIMIT = 100000;
@@ -17,6 +17,9 @@ function phone() {
   p.ready = new Promise((r) => s.on('connect', async () => { p.hello = await p.call('hello', { token: p.token }); r(); }));
   return p;
 }
+const Accounts = require('../accounts.js');
+// username-only accounts can't be made any more while email is on; older ones exist, so make them directly
+async function oldAccount(p, name) { const x = await Accounts.login(name, null, 'guest'); await p.call('hello', { token: p.token, session: x.session }); return { ...x, slug: Accounts.slugOf(x.key) }; }
 const lastCode = (to) => Mailer.outbox.filter((m) => m.to === to).slice(-1)[0].code;
 (async () => {
   await ready;
@@ -29,10 +32,11 @@ const lastCode = (to) => Mailer.outbox.filter((m) => m.to === to).slice(-1)[0].c
   assert(!r.valid && /No spaces/.test(r.error) && r.fix === 'sam_k', 'spaces refused with a fix: ' + JSON.stringify(r));
   assert(!(await a.call('checkName', { name: 'al' })).valid, 'too short');
   assert((await a.call('checkName', { name: 'sam_k' })).available, 'sam_k free');
-  assert(!(await a.call('login', { name: 'sam k', mode: 'guest' })).ok, 'guest refuses spaces');
+  const gs = await a.call('login', { name: 'sam_k', mode: 'guest' });
+  assert(!gs.ok && gs.needSignup, 'no new username-only accounts while email is on');
 
-  // play with just a username
-  r = await a.call('login', { name: 'sam_k', mode: 'guest' });
+  // an older username-only account still plays
+  r = await oldAccount(a, 'sam_k');
   assert(r.ok && r.created && r.protect === 'none' && r.slug === 'sam_k', 'username-only account: ' + JSON.stringify(r));
   assert((await a.call('create')).ok, 'can open a table straight away');
   r = await b.call('checkName', { name: 'SAM_K' });
@@ -63,14 +67,14 @@ const lastCode = (to) => Mailer.outbox.filter((m) => m.to === to).slice(-1)[0].c
 
   // one email, one username
   const d = phone(); await d.ready;
-  await d.call('login', { name: 'dee', mode: 'guest' });
+  await oldAccount(d, 'dee');
   assert(!(await d.call('emailStart', { purpose: 'add', who: 'sam@example.com' })).ok, 'email already used');
 
   // older names with spaces and PINs keep working; PIN fallback for username-only accounts
   const e = phone(); await e.ready;
   // made the old way (the server still accepts the old 'new' mode for names that fit the new rule, and older names exist already)
   assert((await e.call('setPin', { pin: '1234' })).needLogin, 'setPin needs sign-in');
-  await e.call('login', { name: 'pinny', mode: 'guest' });
+  await oldAccount(e, 'pinny');
   assert((await e.call('setPin', { pin: '4321' })).ok, 'pick a PIN instead of email');
   assert(!(await e.call('setPin', { pin: '1111' })).ok, 'only once');
   const f = phone(); await f.ready;

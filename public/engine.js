@@ -68,13 +68,13 @@ function dealRound(s,seated,powers){
 /* returns false when the move is not allowed */
 function applyPlay(s,me,idx,chosen,called){
   if(s.status!=='playing'||s.order[s.turn]!==me) return false;
-  s.fresh=null;
   const h=s.hands[me];const c=h[idx];
   if(!c) return false;
   if(s.drew && idx!==h.length-1) return false;
   if(!canPlay(c,s)) return false;
   const wild=cc(c)==='w';
   if(wild && !COLORS[chosen]) return false;
+  s.fresh=null; // only once the move is allowed: a refused tap keeps the "Swapped in" card as it was
   s.unsafe=null;
   h.splice(idx,1);s.discard.push(c);
   s.color=wild?chosen:cc(c);
@@ -112,8 +112,8 @@ function applyPlay(s,me,idx,chosen,called){
 }
 function applyDraw(s,me){
   if(s.status!=='playing'||s.order[s.turn]!==me) return false;
-  s.fresh=null;
   if(s.drew&&!(s.pending>0)) return false;
+  s.fresh=null;
   s.unsafe=null;
   if(s.pending>0){
     const k=s.pending;const got=drawCards(s,me,k);s.pending=0;
@@ -134,13 +134,13 @@ function applyPass(s,me){
   pushLog(s,T(me)+' kept the card and passed');advance(s,1);return true;
 }
 function applyCatch(s,catcher,target,v){
-  if(s.status!=='playing'||s.unsafe!==target||s.unsafeV!==v) return false;
+  if(s.status!=='playing'||!target||s.unsafe!==target||s.unsafeV!==v||catcher===target||!s.hands[target]||s.order.indexOf(catcher)<0) return false;
   drawCards(s,target,2);s.unsafe=null;
   pushLog(s,T(catcher)+' caught '+T(target)+' without a Last card call · +2 cards','catch');
   return true;
 }
 function applyLateCall(s,uid,v){
-  if(s.status!=='playing'||s.unsafe!==uid||s.unsafeV!==v) return false;
+  if(s.status!=='playing'||!uid||s.unsafe!==uid||s.unsafeV!==v) return false;
   s.unsafe=null;pushLog(s,T(uid)+' called Last card! just in time','call');return true;
 }
 function applySkipIdle(s,uid,why){
@@ -193,6 +193,7 @@ function applyPower(s,me,kind,idx){
     pushLog(s,T(me)+' used Swap','power');
   }else if(kind==='wild'){
     h.push('wW');s.fresh={uid:me,kind:'wild',card:'wW'};
+    if(s.unsafe===me) s.unsafe=null; // two cards again: nothing left to catch
     pushLog(s,T(me)+' used Wild','power');
   }else if(kind==='shield'){
     const k=s.pending;s.pending=0;
