@@ -814,7 +814,7 @@ function showHome(tab) {
   $('#tabbar').hidden = !me; document.body.classList.toggle('has-tabs', !!me);
   $('#greet').textContent = !me ? 'Card games with your friends' : hadGame ? 'Ready for a round?' : `Welcome, ${me.name}`;
   const gs = $('#greetSub'); gs.hidden = !!me && hadGame;
-  gs.textContent = !me ? 'Free, no download, no password.' : 'Open your table, then send your link.';
+  gs.textContent = !me ? 'Free, no download, no password.' : 'Jump into a game, or play with friends.';
   $('#homeSteps').hidden = !!me || offline;
   $('#adminBtn').hidden = !(me && me.admin);
   paintFbDots();
@@ -1331,6 +1331,16 @@ async function createTable(from = 'home') {
   $('#homeErr').textContent = r.error || 'Couldn’t open your table.';
   return false;
 }
+// Play now: a table with other players in seconds, no link needed
+async function playNow(from = 'home') {
+  closeSheets(); $('#pnErr').textContent = '';
+  const r = await withBusy(from === 'home' ? $('#playNowBtn') : null, 'Finding…', () => send('playNow', { from }, true));
+  if (r.busy) return false;
+  if (r.ok) { enterGame(r.code); return true; }
+  $('#pnErr').textContent = r.error || 'Couldn’t start a game. Try again.';
+  return false;
+}
+$('#playNowBtn').onclick = () => needSignIn(() => playNow());
 // Starting a table while a friend's invite is waiting asks once, because people kept opening a table
 // of their own by mistake instead of joining the one they were invited to.
 $('#createBtn').onclick = () => needSignIn(() => {
@@ -1801,8 +1811,8 @@ function render() {
   }
   renderWatchers(); renderRequests();
   const hn = nameOf(G.host);
-  $('#gCode').textContent = (hn.charAt(0).toUpperCase() + hn.slice(1)) + '’s table';
-  $('#gSub').innerHTML = esc(G.status === 'lobby' ? 'Lobby · ' + (isHost() ? 'you’re the host' : 'hosted by ' + hn) : G.status === 'over' ? 'Round ' + (G.round || 1) + ' is over' : 'Round ' + (G.round || 1) + ' · ' + (st.stack ? 'Stacking on' : 'No stacking') + (st.drawUntil ? ' · Draw until you can play' : '')) + (G.status === 'playing' ? ' <span class="info" aria-hidden="true">i</span>' : '');
+  $('#gCode').textContent = G.pn ? 'Play now table' : (hn.charAt(0).toUpperCase() + hn.slice(1)) + '’s table';
+  $('#gSub').innerHTML = esc(G.status === 'lobby' ? (G.quick ? (G.quick.startAt ? 'Table ready' : 'Finding players') : G.pn ? 'Lobby' : 'Lobby · ' + (isHost() ? 'you’re the host' : 'hosted by ' + hn)) : G.status === 'over' ? 'Round ' + (G.round || 1) + ' is over' : 'Round ' + (G.round || 1) + ' · ' + (st.stack ? 'Stacking on' : 'No stacking') + (st.drawUntil ? ' · Draw until you can play' : '')) + (G.status === 'playing' ? ' <span class="info" aria-hidden="true">i</span>' : '');
   if (G.status === 'lobby') renderLobby(); else renderTable();
   if (!$('#menu').hidden) renderMenu();
   powerTip();
@@ -1824,8 +1834,53 @@ function hostWaitHTML(what) {
 const QR_IC = '<svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="3" y="3" width="7" height="7"/><rect x="14" y="3" width="7" height="7"/><rect x="3" y="14" width="7" height="7"/><path d="M14 14h3v3M21 14v7h-7"/></svg>';
 const WA_IC = '<svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M21 12a8.5 8.5 0 0 1-12.6 7.4L3 21l1.6-5.2A8.5 8.5 0 1 1 21 12z"/></svg>';
 const COPY_IC = '<svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="9" y="9" width="12" height="12" rx="2"/><path d="M5 15H4a1 1 0 0 1-1-1V4a1 1 0 0 1 1-1h10a1 1 0 0 1 1 1v1"/></svg>';
+// Play now: seats filling one by one, then a short countdown to the deal
+const PN_TIPS = ['Tap <b>Last card</b> when you’re down to one, or you’ll draw 2.', 'Stack a +2 on a +2 to pass the cards on.', 'Wild cards go on anything. You pick the next colour.', 'Forgot to call? Tap <b>Say Last card</b> fast, before someone catches you.'];
+let pnTick = null;
+function pnElapsed() { const s = Math.max(0, Math.floor((Date.now() + clockSkew - G.quick.at) / 1000)); return '0:' + String(Math.min(s, 59)).padStart(2, '0'); }
+function renderFinding() {
+  const q = G.quick, others = G.players.filter((p) => p.id !== G.me), want = (q.seats || 4) - 1;
+  if (G.now) clockSkew = G.now - Date.now();
+  if (q.startAt) {
+    $('#gMain').innerHTML = `<div class="pn-find" role="status">
+        <p class="eyebrow pn-ok" style="margin:0">Table ready</p>
+        <span class="pn-num" id="pnNum" aria-live="polite">${Math.max(1, Math.ceil((q.startAt - (Date.now() + clockSkew)) / 1000))}</span>
+        <p class="note" style="margin:-8px 0 4px">Dealing…</p>
+        <ul class="plist">${[G.me, ...others.map((p) => p.id)].map((u) => { const p = playerOf(u); return `<li class="${u === G.me ? 'me' : ''}">${av(u, '')}<span class="nm">${u === G.me ? 'You' : esc(nameOf(u))}${p && p.lvl ? ' ' + badgeHTML(p.lvl) : ''}</span></li>`; }).join('')}</ul>
+      </div>
+      <div class="dealbar"><p class="note lb-rules">House rules: ${G.settings.stack ? 'stacking on' : 'no stacking'}${G.settings.powers === false ? '' : ' · powers on'}</p></div>`;
+  } else {
+    const seen = renderFinding.seen || (renderFinding.seen = new Set());
+    const slots = Array.from({ length: want }, (_, i) => {
+      const p = others[i];
+      if (!p) return `<div class="pn-slot s${i}"><span class="emp"><span class="think" aria-hidden="true"><i></i><i></i><i></i></span></span><span class="nm">Looking…</span></div>`;
+      const fresh = !seen.has(p.id); seen.add(p.id);
+      return `<div class="pn-slot s${i} ${fresh ? 'new' : ''}">${av(p.id, '')}<span class="nm">${esc(p.name)}</span><span class="jn">joined</span></div>`;
+    }).join('');
+    $('#gMain').innerHTML = `<div class="pn-find">
+        <div class="pn-radar" aria-hidden="true"><span class="rg r1"></span><span class="rg r2"></span><span class="rg r3"></span><span class="pn-me">${av(G.me, '')}</span>${slots}</div>
+        <div><h2>Finding players</h2><p class="note" style="margin:6px 0 0" id="pnCount" role="status">${Math.min(others.length, want)} of ${want} found · ${pnElapsed()}</p></div>
+        <p class="note pn-tip">Tip: ${PN_TIPS[(G.code.charCodeAt(0) + G.code.charCodeAt(3)) % PN_TIPS.length]}</p>
+      </div>
+      <div class="dealbar">${G.pn ? '<button class="btn block" id="pnCancel">Cancel</button>' : '<p class="note lb-rules">Friends who arrive later take a seat next round.</p>'}</div>`;
+    const cb = $('#pnCancel'); if (cb) cb.onclick = () => { track('play_now_cancelled', { seconds: Math.round((Date.now() + clockSkew - G.quick.at) / 1000), found: others.length }); clearInterval(pnTick); curCode = null; G = null; last = null; send('leave', {}, true); showHome(); };
+  }
+  clearInterval(pnTick);
+  pnTick = setInterval(() => {
+    if (!G || G.status !== 'lobby' || !G.quick || view !== 'game') { clearInterval(pnTick); pnTick = null; return; }
+    const n = $('#pnNum'), c = $('#pnCount');
+    if (n) n.textContent = Math.max(1, Math.ceil((G.quick.startAt - (Date.now() + clockSkew)) / 1000));
+    if (c) c.textContent = `${Math.min(G.players.length - 1, want)} of ${want} found · ${pnElapsed()}`;
+  }, 500);
+}
+let lobbySince = { code: null, at: 0 }, fillTimer = null;
 function renderLobby() {
+  if (G.quick) { renderFinding(); return; }
   const ps = G.players, st = G.settings || {}, host = isHost(), alone = ps.length < 2;
+  if (lobbySince.code !== G.code) lobbySince = { code: G.code, at: Date.now() };
+  const lonely = host && alone && Date.now() - lobbySince.at >= 30_000;
+  clearTimeout(fillTimer);
+  if (host && alone && !lonely) fillTimer = setTimeout(() => { if (G && G.status === 'lobby' && view === 'game') render(); }, 30_000 - (Date.now() - lobbySince.at) + 50);
   const ruleText = `House rules: ${st.stack ? 'stacking +2/+4' : 'no stacking'} · ${st.drawUntil ? 'draw until you can play' : 'draw one card'}${st.powers === false ? ' · powers off' : ''}`;
   const link = inviteLink(), short = link.replace(/^https?:\/\//, '');
   const codeB = `<b class="lb-code">${esc(G.code)}</b>`;
@@ -1841,7 +1896,7 @@ function renderLobby() {
         ${qrBox}
         <div id="lbNudge"></div>
         <p class="note" style="margin:0">Or they type code ${codeB} in Join with code.</p>
-      </section>${table}`;
+      </section>${lonely ? `<section class="card-box lb-fill" aria-labelledby="fillT"><h2 id="fillT">Waiting for friends</h2><p>Your link is out. Want to start now? We’ll fill the empty seats with players online. Friends who arrive take a seat next round.</p><button class="btn gold block" id="fillBtn">Start with players online</button></section>` : ''}${table}`;
   } else if (host) {
     top = `${table}<section class="card-box lb-more" aria-labelledby="invh">
         <div class="lb-head"><h2 id="invh">Invite more</h2><span class="note">Code ${codeB} · or share link</span></div>
@@ -1875,6 +1930,7 @@ function renderLobby() {
     const prev = LEVELS.filter((x) => f.n >= x.n).pop(), base = prev ? prev.n : 0, left = f.next.n - f.n;
     el.innerHTML = `<div class="lb-nudge">${miniBack(f.next.back, 30)}<span class="t"><span><b>${left} more friend${left === 1 ? '' : 's'}</b> unlock${left === 1 ? 's' : ''} ${BACK_NAMES[f.next.back]}</span><span class="bar" aria-hidden="true"><i style="width:${Math.round((100 * f.n) / f.next.n)}%"></i></span></span><span class="muted">${f.n} / ${f.next.n}</span></div><p class="note" style="margin:6px 0 0">Friends count once they finish a game with you.</p>`;
   });
+  const fb = $('#fillBtn'); if (fb) fb.onclick = async () => { fb.disabled = true; const r = await send('fillSeats', {}, true); if (!r.ok) { fb.disabled = false; toast(r.error || 'Couldn’t fill the seats.'); } };
   const sb = $('#startBtn'); if (sb) sb.onclick = () => { if (G.players.length < 2) { toast('Send your link first. You need one more player to deal.'); return; } send('start'); };
   wireClaim();
 }
@@ -2195,9 +2251,9 @@ function seatsHTML() {
     let sub = c === 1 ? 'Last card!' : c + ' cards', cls = c === 1 ? 'warn' : '';
     if (me) { if (isCur) { sub = 'Your turn'; cls = 'now'; } }
     else if (isCur) {
-      if (G.practice) sub = 'thinking…';
+      if (G.practice || !off) sub = '<span class="think" aria-hidden="true"><i></i><i></i><i></i></span>';
+      if (G.practice) {}
       else if (off && G.skipAt) sub = 'skips in <span id="skipClock">0:' + String(skipLeft()).padStart(2, '0') + '</span>';
-      else sub = 'playing';
       cls = off ? 'warn' : 'now';
     } else if (off && !G.practice) { sub = 'offline'; cls = 'warn'; }
     else if (playing && u === nextU) { sub = 'next'; cls = c === 1 ? 'warn' : ''; }
@@ -2741,7 +2797,7 @@ function overHTML() {
   const keep = (needsKeep() || !!(me && me.pending)) && G.order.includes(G.me);
   return `<div class="sheet over-sheet"><div class="sheet-card" role="dialog" aria-labelledby="winT">
     <span class="grab" aria-hidden="true"></span>
-    ${head('Round ' + (G.round || 1), title, rec ? `<span class="ov-rec">${ICON.trophy}+1${rec.rank ? ' · #' + rec.rank : ''}</span>` : '')}
+    ${head('Round ' + (G.round || 1), title, rec ? `<span class="ov-rec">${ICON.trophy}+1${rec.rank ? ' · #' + rec.rank + (rec.week ? ' this week' : '') : ''}</span>` : '')}
     <div class="ov-stand"><div class="ov-th"><span>Player</span><span>Round wins</span></div>
       ${ps.map((u) => `<div class="ov-row">${av(u, 'sm')}<b>${nm(u)}</b><span class="ov-left">${left(u)}</span><span class="ov-n">${G.wins[u] || 0}</span></div>`).join('')}</div>
     ${pwNudgeHTML()}

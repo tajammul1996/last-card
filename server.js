@@ -9,6 +9,7 @@ const crypto = require('crypto');
 const { Server } = require('socket.io');
 const E = require('./public/engine.js');
 const Accounts = require('./accounts.js');
+const Bots = require('./bots.js');
 
 const PORT = process.env.PORT || 3000;
 const PUBLIC = path.join(__dirname, 'public');
@@ -184,7 +185,9 @@ const cleanName = (n) => String(n || '').replace(/[\u0000-\u001f\u007f<>]/g, '')
 const cleanText = (n) => String(n || '').replace(/[\u0000-\u001f\u007f]/g, ' ').replace(/\s+/g, ' ').trim().slice(0, CHAT_MAX_LEN);
 const validToken = (t) => typeof t === 'string' && /^[a-zA-Z0-9]{16,64}$/.test(t);
 const validCode = (c) => typeof c === 'string' && /^[A-Z]{4}$/.test(c);
-const isOnline = (p) => !!p && p.sockets.size > 0;
+const isOnline = (p) => !!p && (!!p.bot || p.sockets.size > 0);
+const humans = (t) => [...t.players.values()].filter((p) => !p.bot);
+const humansOnline = (t) => humans(t).some((p) => p.sockets.size > 0);
 
 function newCode() {
   for (let i = 0; i < 50; i++) {
@@ -212,11 +215,13 @@ let flushTimer = null;
 function serialize(t) {
   return {
     code: t.code, created: t.created, lastActive: t.lastActive, rev: t.rev, names: t.names, chat: t.chat, s: t.s, home: t.home || null, homeName: t.homeName || null,
-    players: [...t.players.values()].map((p) => ({ id: p.id, token: p.token, account: p.account || null, name: p.name, joined: p.joined })),
+    quick: t.quick || null, botMode: !!t.botMode, pn: !!t.pn,
+    players: [...t.players.values()].map((p) => ({ id: p.id, token: p.token, account: p.account || null, name: p.name, joined: p.joined, bot: p.bot || null })),
   };
 }
 function deserialize(d) {
-  const t = { code: d.code, created: d.created, lastActive: d.lastActive || Date.now(), rev: d.rev || 0, names: d.names || {}, chat: d.chat || [], s: d.s, players: new Map(), home: d.home || null, homeName: d.homeName || null };
+  const t = { code: d.code, created: d.created, lastActive: d.lastActive || Date.now(), rev: d.rev || 0, names: d.names || {}, chat: d.chat || [], s: d.s, players: new Map(), home: d.home || null, homeName: d.homeName || null,
+    quick: d.quick || null, botMode: !!d.botMode, pn: !!d.pn };
   for (const p of d.players || []) t.players.set(p.id, { ...p, sockets: new Set() });
   return t;
 }
@@ -289,7 +294,7 @@ function viewFor(t, pid) {
   const counts = {};
   for (const [u, h] of Object.entries(s.hands || {})) counts[u] = h.length;
   const players = [...t.players.values()].sort((a, b) => a.joined - b.joined)
-    .map((p) => ({ id: p.id, name: p.name, online: isOnline(p), signedIn: !!p.account, lvl: p.account ? (perkOf(p.account) || {}).lvl || null : null }));
+    .map((p) => ({ id: p.id, name: p.name, online: isOnline(p), signedIn: !!(p.account || p.bot), lvl: p.bot ? p.bot.lvl || null : p.account ? (perkOf(p.account) || {}).lvl || null : null, ...(pid === null && p.bot ? { bot: true } : {}) }));
   const hostP = t.players.get(s.host), hostPerk = hostP && hostP.account ? perkOf(hostP.account) : null;
   const gone = {};
   for (const [id, name] of Object.entries(t.names || {})) if (!t.players.has(id)) gone[id] = name;
@@ -304,6 +309,7 @@ function viewFor(t, pid) {
     winner: s.winner || null, wins: s.wins || {}, log: (s.log || []).slice(-6), now: Date.now(),
     ready: s.status === 'over' && t.ready ? [...t.ready].filter((id) => t.players.has(id)) : [], dealAt: s.status === 'over' ? t.dealAt || 0 : 0,
     home: t.home ? { slug: Accounts.slugOf(t.home), name: t.homeName || '' } : null, deckBack: (hostPerk && hostPerk.back) || 'classic',
+    pn: !!t.pn, quick: s.status === 'lobby' && t.quick ? { at: t.quick.at, fillBy: t.quick.fillBy, startAt: t.quick.startAt || 0, seats: QUICK_SEATS } : null,
     requests: pid === s.host && t.requests ? [...t.requests.entries()].map(([key, r]) => ({ key, name: r.name })) : [],
   };
 }
@@ -316,12 +322,12 @@ function platformOf(ua) {
 }
 // one event for one player at a table, from wherever it happens (a round ending, a table closing)
 function trackPlayer(t, p, event, props) {
-  if (!Analytics.enabled() || !p || (p.account && (ADMINS.has(p.account) || TESTERS.has(p.account)))) return;
+  if (!Analytics.enabled() || !p || p.bot || (p.account && (ADMINS.has(p.account) || TESTERS.has(p.account)))) return;
   const sock = [...p.sockets].map((id) => io.sockets.sockets.get(id)).find(Boolean);
   const sd = sock ? sock.data : {};
   Analytics.capture(p.account || Analytics.deviceId(p.token), event, {
     platform: sd.platform || null, installed: !!sd.installed, app_version: BUILD,
-    table_code: t.code, table_players: t.players.size, is_host: t.s.host === p.id,
+    table_code: t.code, table_players: t.players.size, is_host: t.s.host === p.id, play_now: !!t.botMode, computer_players: t.botMode ? [...t.players.values()].filter((x) => x.bot).length : 0,
     new_player: sd.account && sd.account.since ? Date.now() - sd.account.since < NEW_PLAYER_MS : null, ...props,
   });
 }
@@ -356,6 +362,7 @@ function broadcast(t, save = true) {
     for (const sid of t.observers) io.to(sid).emit('adminState', { code: t.code, view });
   }
   if (save) { markDirty(t); maybeAlert(t); trackRounds(t); }
+  if (t.botMode) driveBots(t);
 }
 // ---------- holding the turn of someone who lost signal ----------
 // When the player whose turn it is goes offline, their turn is held for at least HOLD_MS after they dropped,
@@ -366,6 +373,7 @@ const OFF_SKIP_MS = Number(process.env.OFF_SKIP_MS || 15_000);
 function skipAtFor(t) {
   const s = t.s; if (s.status !== 'playing') return 0;
   const p = t.players.get(s.order[s.turn]); if (!p || isOnline(p)) return 0;
+  if (t.botMode && !humansOnline(t)) return 0;
   const off = p.offAt || s.turnAt || Date.now();
   return Math.max((s.turnAt || 0) + OFF_SKIP_MS, off + HOLD_MS);
 }
@@ -407,6 +415,7 @@ function scheduleDeal(t) {
   const seated = seatedOrder(t);
   const ready = [...(t.ready || [])].filter((id) => t.players.has(id));
   if (ready.length < 2 || seated.length < 2) { stop(); return; }
+  if (t.botMode && !ready.some((id) => { const p = t.players.get(id); return p && !p.bot; })) { stop(); return; }
   const everyone = seated.filter((id) => isOnline(t.players.get(id))).every((id) => ready.includes(id));
   const at = now + (everyone ? 1200 : READY_DEAL_MS);
   if (t.dealTimer && t.dealAt <= at) return; // already counting down to something sooner
@@ -417,6 +426,7 @@ function scheduleDeal(t) {
 function autoDeal(t) {
   t.dealTimer = null; t.dealAt = 0;
   if (tables.get(t.code) !== t || t.s.status !== 'over') return;
+  if (t.botMode) settleBots(t, true);
   const seated = seatedOrder(t); if (seated.length < 2) return;
   t.ready = null;
   if (act(t, (s) => { if (s.status === 'playing') return false; E.dealRound(s, seated, powersFor(t, seated)); })) Accounts.bumpStat('deals').catch(() => {});
@@ -449,7 +459,9 @@ function maybeAlert(t) {
 }
 
 function seatedOrder(t) {
-  return [...t.players.values()].sort((a, b) => a.joined - b.joined).map((p) => p.id).slice(0, MAX_PLAYERS);
+  const all = [...t.players.values()].sort((a, b) => a.joined - b.joined);
+  if (!t.botMode) return all.map((p) => p.id).slice(0, MAX_PLAYERS);
+  return all.filter((p) => !p.bot).concat(all.filter((p) => p.bot)).map((p) => p.id).slice(0, Math.max(QUICK_SEATS, humans(t).length));
 }
 
 // run a rules-engine change; only broadcast when it was allowed
@@ -481,11 +493,13 @@ function removePlayer(t, id) {
     const sock = io.sockets.sockets.get(sid);
     if (sock) { sock.leave(t.code); sock.data.code = null; sock.data.pid = null; sock.emit('left', { code: t.code }); }
   }
+  if (t.botMode && !p.bot && !humans(t).length) { for (const b of t.players.values()) clearBotTimers(b); clearTimeout(t.fillTimer); trackPlayer(t, p, 'table_closed', { reason: 'empty', rounds: t.s.round || 0, players: 0, minutes_open: Math.round((Date.now() - (t.created || Date.now())) / 60000) }); tellObservers(t); dropHome(t); tables.delete(t.code); markDirty(t); return; }
   if (t.players.size === 0) { trackPlayer(t, p, 'table_closed', { reason: 'empty', rounds: t.s.round || 0, players: 0, minutes_open: Math.round((Date.now() - (t.created || Date.now())) / 60000) }); tellObservers(t); dropHome(t); tables.delete(t.code); markDirty(t); return; }
   if (t.s.host === id) {
     // hand the table to the earliest player who is online, else the earliest player
     const order = seatedOrder(t);
-    t.s.host = order.find((u) => isOnline(t.players.get(u))) || order[0];
+    const people = order.filter((u) => !t.players.get(u).bot);
+    t.s.host = people.find((u) => isOnline(t.players.get(u))) || people[0] || order[0];
     t.s.v++; E.pushLog(t.s, E.T(t.s.host) + ' is now the host');
   }
   t.lastActive = Date.now();
@@ -515,6 +529,173 @@ function attach(socket, t, p) {
   broadcast(t);
 }
 
+// ---------- Play now: people first, then computer players who look and play like people ----------
+// Play now waits QUICK_WAIT_MS for real people, with computer players taking seats along the way, then deals.
+// Computer players never show in Ranks, online lists or "played with"; a round one of them wins isn't recorded.
+const QUICK_SEATS = 4;
+const QUICK_WAIT_MS = Number(process.env.QUICK_WAIT_MS || 15_000);
+const QUICK_COUNT_MS = Number(process.env.QUICK_COUNT_MS || 3_000);
+const BOT_SPEED = Number(process.env.BOT_SPEED || 1); // tests run them faster
+const forms = new Map(); // account -> last 10 results, 'WLLW…'
+function loadForm(key) { if (key && !forms.has(key)) { forms.set(key, ''); Accounts.formOf(key).then((f) => forms.set(key, f)).catch(() => {}); } }
+function later(t, ms, fn) { setTimeout(() => { if (tables.get(t.code) === t && humansOnline(t)) fn(); }, Math.round(ms * BOT_SPEED)); }
+function clearBotTimers(p) { if (p && p.bt) clearTimeout(p.bt); }
+function addBot(t) {
+  const taken = new Set([...t.players.values()].map((p) => p.name.toLowerCase()));
+  const [prof] = Bots.pick(1, taken, t.metBots);
+  if (!prof) return null;
+  const p = { id: rid(6), token: null, account: null, name: prof.name, joined: Date.now(), sockets: new Set(), bot: prof };
+  t.players.set(p.id, p);
+  io.to(t.code).emit('presence', { code: t.code, type: 'joined', id: p.id, name: p.name, status: t.s.status });
+  return p;
+}
+function dropBot(t, p) {
+  if (!p || !t.players.has(p.id)) return;
+  t.metBots = t.metBots || new Set(); t.metBots.add(p.name);
+  if (t.ready) t.ready.delete(p.id);
+  removePlayer(t, p.id);
+}
+// seats fill one by one while we look for people, then a short countdown and the deal
+function planFill(t, windowMs) {
+  const now = Date.now();
+  t.quick = { at: now, fillBy: now + windowMs, startAt: 0 };
+  (t.fillTimers || []).forEach(clearTimeout); t.fillTimers = [];
+  for (const [a, b] of [[0.18, 0.35], [0.45, 0.65], [0.75, 0.92]]) {
+    t.fillTimers.push(setTimeout(() => {
+      if (tables.get(t.code) !== t || t.s.status !== 'lobby' || !t.quick || t.quick.startAt || t.players.size >= QUICK_SEATS) return;
+      if (addBot(t)) broadcast(t);
+    }, Bots.rnd(a, b) * windowMs));
+  }
+  clearTimeout(t.fillTimer);
+  t.fillTimer = setTimeout(() => quickFill(t), windowMs);
+}
+function quickFill(t) {
+  if (tables.get(t.code) !== t || t.s.status !== 'lobby' || !t.quick || t.quick.startAt) return;
+  (t.fillTimers || []).forEach(clearTimeout); t.fillTimers = [];
+  while (t.players.size < QUICK_SEATS) if (!addBot(t)) break;
+  t.quick.startAt = Date.now() + QUICK_COUNT_MS;
+  broadcast(t);
+  clearTimeout(t.fillTimer);
+  t.fillTimer = setTimeout(() => startQuick(t), QUICK_COUNT_MS);
+}
+function startQuick(t) {
+  t.fillTimer = null;
+  if (tables.get(t.code) !== t || t.s.status !== 'lobby') return;
+  const seated = seatedOrder(t); if (seated.length < 2) return;
+  const waited = t.quick ? Date.now() - t.quick.at : 0;
+  t.quick = null;
+  if (act(t, (s) => { if (s.status === 'playing') return false; E.dealRound(s, seated, powersFor(t, seated)); })) {
+    Accounts.bumpStat('deals').catch(() => {});
+    const people = humans(t);
+    for (const p of people) trackPlayer(t, p, 'play_now_started', { seconds_waited: Math.round(waited / 1000), people: people.length, computer_players: seated.length - people.length, own_table: !t.pn });
+    if (t.s.round === 1) alertAdmins('start', t).catch(() => {});
+  }
+}
+// before each deal: one seat per person, computer players fill the rest up to QUICK_SEATS
+function settleBots(t) {
+  const need = Math.max(0, QUICK_SEATS - humans(t).length);
+  const bots = [...t.players.values()].filter((p) => p.bot).sort((a, b) => b.bot.rounds - a.bot.rounds);
+  while (bots.length > need) dropBot(t, bots.shift());
+  for (let k = bots.length; k < need; k++) addBot(t);
+}
+function skillOf(t) {
+  if (t.skillRound !== t.s.round) { t.skillRound = t.s.round; t.skill = Bots.skillFor(humans(t).map((p) => forms.get(p.account))); }
+  return t.skill;
+}
+function botReact(t, id, e, ms) {
+  const now = Date.now();
+  if (now - (t.lastBotReact || 0) < 15_000) return;
+  t.lastBotReact = now;
+  later(t, ms, () => { if (t.players.has(id)) io.to(t.code).emit('react', { e, by: id, code: t.code }); });
+}
+const turnKey = (s) => s.round + ':' + s.turnAt + ':' + (s.drew ? 1 : 0) + ':' + (s.pending || 0) + ':' + s.order[s.turn];
+// called on every change at a table with computer players: schedule whatever they'd do next
+function driveBots(t) {
+  if (tables.get(t.code) !== t) return;
+  const s = t.s;
+  if (s.status === 'over' && t.botOver !== s.round) { t.botOver = s.round; botsAfterRound(t); }
+  if (s.status !== 'playing' || !humansOnline(t)) return;
+  const curId = s.order[s.turn], cur = t.players.get(curId), key = turnKey(s);
+  if (cur && cur.bot && t.botKey !== key) {
+    t.botKey = key; clearTimeout(t.botTimer);
+    const move = Bots.choose(s, curId, cur.bot, skillOf(t));
+    t.botTimer = setTimeout(() => botMove(t, curId, key, move), Math.round(Bots.delay(s, curId, cur.bot, move) * BOT_SPEED));
+  }
+  // someone forgot to call Last card
+  if (s.unsafe && t.unsafeKey !== s.unsafe + ':' + s.unsafeV) {
+    t.unsafeKey = s.unsafe + ':' + s.unsafeV;
+    const target = s.unsafe, v = s.unsafeV, who = t.players.get(target), sk = skillOf(t);
+    if (who && who.bot) {
+      if (Math.random() < 0.35) later(t, Bots.rnd(3000, 6000), () => { if (act(t, (st) => E.applyLateCall(st, target, v))) roundStat(t, 'calls'); });
+    } else {
+      const by = s.order.filter((u) => u !== target && (t.players.get(u) || {}).bot);
+      if (by.length && Math.random() < (sk > 0.7 ? 0.85 : sk < 0.35 ? 0.25 : 0.5)) {
+        const c = by[Math.floor(Math.random() * by.length)];
+        later(t, Bots.rnd(2500, 4500), () => { if (act(t, (st) => st.unsafe === target && E.applyCatch(st, c, target, v))) roundStat(t, 'catches'); });
+      }
+    }
+  }
+  // a person who is here but hasn't moved in a long while gets skipped, like people at a table would
+  if (cur && !cur.bot && cur.sockets.size > 0 && t.idleKey !== key) {
+    t.idleKey = key;
+    const by = s.order.find((u) => (t.players.get(u) || {}).bot);
+    if (by) later(t, IDLE_SKIP_MS + Bots.rnd(15_000, 30_000), () => {
+      if (t.s.status !== 'playing' || turnKey(t.s) !== key || !cur.sockets.size) return;
+      if (act(t, (st) => E.applySkipIdle(st, curId))) roundStat(t, 'idle_skips');
+    });
+  }
+}
+function botMove(t, id, key, move) {
+  t.botTimer = null; t.botKey = null; // if it's still their turn after this (a power, a drawn card), the next change schedules again
+  if (tables.get(t.code) !== t) return;
+  const s = t.s;
+  if (s.status !== 'playing' || turnKey(s) !== key) return;
+  if (!humansOnline(t)) { t.botKey = null; return; } // everyone stepped away: wait for them
+  let ok = false;
+  if (move.type === 'play') {
+    const card = (s.hands[id] || [])[move.i], next = E.nextUid(s);
+    ok = act(t, (st) => E.applyPlay(st, id, move.i, move.color, move.call));
+    if (ok) {
+      roundStat(t, 'plays'); if (move.call) roundStat(t, 'calls');
+      const np = t.players.get(next);
+      if (card && 'DF'.includes(E.cv(card)) && np && !np.bot && t.s.status === 'playing' && Math.random() < 0.3) botReact(t, id, '😂', Bots.rnd(700, 1500));
+      if (t.s.status === 'over' && t.s.winner === id) recordRound(t, 'lastcard');
+    }
+  } else if (move.type === 'power') {
+    ok = act(t, (st) => E.applyPower(st, id, move.kind, move.i));
+    if (ok) roundStat(t, 'powers');
+  } else if (move.type === 'pass') ok = act(t, (st) => E.applyPass(st, id));
+  else { ok = act(t, (st) => E.applyDraw(st, id)); if (ok) roundStat(t, 'draws'); }
+  if (!ok) act(t, (st) => E.applyDraw(st, id) || E.applyPass(st, id) || E.applySkipIdle(st, id));
+}
+// between rounds: tap in, now and then leave the table (someone new sits down), make room for people
+function botsAfterRound(t) {
+  const s = t.s, bots = [...t.players.values()].filter((p) => p.bot);
+  const w = t.players.get(s.winner);
+  if (w && !w.bot && bots.length && Math.random() < 0.3) botReact(t, bots[Math.floor(Math.random() * bots.length)].id, '👏', Bots.rnd(1200, 2500));
+  let room = Math.max(0, humans(t).length + bots.length - Math.max(QUICK_SEATS, humans(t).length));
+  for (const b of bots) {
+    if (s.order.includes(b.id)) b.bot.rounds++;
+    const leave = room > 0 || b.bot.rounds >= b.bot.stay;
+    if (leave) {
+      if (room > 0) room--;
+      later(t, Bots.rnd(2000, 5000), () => {
+        if (t.s.status !== 'over' || !t.players.has(b.id)) return;
+        dropBot(t, b);
+        const need = QUICK_SEATS - t.players.size;
+        if (need > 0 && humans(t).length) later(t, Bots.rnd(2000, 6000), () => {
+          if (t.s.status !== 'over' || t.players.size >= QUICK_SEATS || !humans(t).length) return;
+          const nb = addBot(t); if (!nb) return;
+          broadcast(t);
+          later(t, Bots.rnd(1000, 3000), () => { if (t.s.status === 'over' && t.players.has(nb.id)) { t.ready = t.ready || new Set(); t.ready.add(nb.id); broadcast(t, false); } });
+        });
+      });
+    } else {
+      later(t, Bots.rnd(1500, 4500), () => { if (t.s.status === 'over' && t.players.has(b.id)) { t.ready = t.ready || new Set(); t.ready.add(b.id); broadcast(t, false); } });
+    }
+  }
+}
+
 // ---------- leaderboard ----------
 // A round counts when someone wins by playing their last card. Players who aren't signed in aren't counted.
 function recordRound(t, game) {
@@ -525,11 +706,14 @@ function recordRound(t, game) {
   const keys = s.order.map(acct).filter(Boolean), lineup = keys.slice().sort().join('|');
   if (keys.length > 1 && t.matesNoted !== lineup) { t.matesNoted = lineup; Accounts.noteMates(keys).catch(() => {}); }
   creditFriends(keys);
-  Accounts.recordResult(game, winner, s.order.map(acct))
+  for (const k of keys) Accounts.noteForm(k, k === winner).then((f) => forms.set(k, f)).catch(() => {});
+  const wp = t.players.get(s.winner);
+  if (wp && wp.bot) return; // a computer player won: the round isn't recorded
+  Accounts.recordResult(game, winner, s.order.map(acct), t.botMode ? 1 : 2)
     .then(async (ok) => {
       if (!ok) return;
-      const rows = await Accounts.leaderboard('all', 1, 'all', winner);
-      io.to(t.code).emit('recorded', { code: t.code, round: s.round, winner: s.winner, rank: rows.mine ? rows.mine.rank : null });
+      const rows = await Accounts.leaderboard('all', 1, 'week', winner);
+      io.to(t.code).emit('recorded', { code: t.code, round: s.round, winner: s.winner, rank: rows.mine ? rows.mine.rank : null, week: true });
     })
     .catch((e) => console.error('leaderboard save failed', e.message));
 }
@@ -557,7 +741,7 @@ const POWERS_BY_LVL = { dealer: ['swap'], boss: ['swap', 'shield'], legend: ['sw
 function powersFor(t, seated) {
   const out = {};
   for (const id of seated) {
-    const p = t.players.get(id), lvl = p && p.account ? (perkOf(p.account) || {}).lvl : null;
+    const p = t.players.get(id), lvl = p && p.bot ? p.bot.lvl : p && p.account ? (perkOf(p.account) || {}).lvl : null;
     if (lvl && POWERS_BY_LVL[lvl]) out[id] = { have: POWERS_BY_LVL[lvl], left: lvl === 'fame' ? 2 : 1 };
   }
   return out;
@@ -1027,6 +1211,47 @@ io.on('connection', (socket) => {
     ack({ ok: true, code });
   });
 
+  // Play now: sit at a table that is still filling, or start one. Seats left empty after QUICK_WAIT_MS go to computer players.
+  on('playNow', (_, ack) => {
+    if (!socket.data.token) return ack({ ok: false, error: 'Not ready yet. Try again.' });
+    if (!needAccount(ack)) return;
+    const akey = socket.data.account.key;
+    const old = ctx();
+    if (old && old.t.pn && old.s.status === 'lobby') return ack({ ok: true, code: old.t.code });
+    if (old && old.s.status === 'lobby') removePlayer(old.t, old.me);
+    let t = [...tables.values()].find((x) => x.pn && x.quick && !x.quick.startAt && x.s.status === 'lobby' && humans(x).length < QUICK_SEATS && !humans(x).some((p) => p.account === akey));
+    const id = rid(6);
+    if (t) {
+      if (t.players.size >= QUICK_SEATS) dropBot(t, [...t.players.values()].filter((p) => p.bot).sort((a, b) => b.joined - a.joined)[0]);
+    } else {
+      if (tables.size >= MAX_TABLES) return ack({ ok: false, error: 'The server is full right now. Try again later.' });
+      t = newTable(id); t.pn = true; t.botMode = true;
+      planFill(t, QUICK_WAIT_MS);
+    }
+    const p = { id, token: socket.data.token, account: akey, name: socket.data.account.name, joined: Date.now(), sockets: new Set() };
+    t.players.set(id, p);
+    if (!t.players.has(t.s.host) || t.players.get(t.s.host).bot) t.s.host = id;
+    loadForm(akey);
+    attach(socket, t, p);
+    io.to(t.code).emit('presence', { code: t.code, type: 'joined', id, name: p.name, status: t.s.status });
+    track('play_now_tapped', { found_people: humans(t).length - 1 });
+    if (humans(t).length >= QUICK_SEATS) quickFill(t);
+    ack({ ok: true, code: t.code });
+  });
+  // your own table, nobody came: fill the empty seats with players online and deal
+  on('fillSeats', (_, ack) => {
+    const c = ctx(); if (!c) return ack({ ok: false });
+    if (!hostOnly(c, ack)) return;
+    if (c.s.status !== 'lobby' || c.t.quick) return ack({ ok: false });
+    if (humans(c.t).length >= QUICK_SEATS) return ack({ ok: false, error: 'You have enough players. Deal the cards.' });
+    c.t.botMode = true;
+    for (const p of humans(c.t)) loadForm(p.account);
+    planFill(c.t, 6000);
+    track('fill_seats_tapped', { people: humans(c.t).length });
+    broadcast(c.t);
+    ack({ ok: true });
+  });
+
   on('admit', ({ key, allow }, ack) => {
     const c = ctx(); if (!c) return ack({ ok: false });
     if (!hostOnly(c, ack)) return;
@@ -1062,8 +1287,8 @@ io.on('connection', (socket) => {
       const s = t.s, seated = new Set(s.order || []);
       const players = [...t.players.values()].sort((a, b) => a.joined - b.joined).map((p) => {
         const on = isOnline(p), watch = s.status === 'playing' && !seated.has(p.id);
-        if (on) atTables++; if (watch) watching++;
-        return { name: p.name, online: on, cards: (s.hands[p.id] || []).length, turn: s.status === 'playing' && s.order[s.turn] === p.id, host: p.id === s.host, watching: watch };
+        if (on && !p.bot) atTables++; if (watch) watching++;
+        return { name: p.bot ? p.name + ' · computer' : p.name, online: on, cards: (s.hands[p.id] || []).length, turn: s.status === 'playing' && s.order[s.turn] === p.id, host: p.id === s.host, watching: watch };
       });
       const req = t.requests ? t.requests.size : 0; waiting += req;
       const lg = (s.log || []).slice(-1)[0];
@@ -1182,6 +1407,7 @@ io.on('connection', (socket) => {
   on('start', (_, ack) => {
     const c = ctx(); if (!c) return ack({ ok: false });
     if (!hostOnly(c, ack)) return;
+    if (c.t.quick) { (c.t.fillTimers || []).forEach(clearTimeout); clearTimeout(c.t.fillTimer); c.t.quick = null; }
     const seated = seatedOrder(c.t);
     if (seated.length < 2) return ack({ ok: false, error: 'You need at least 2 players.' });
     const ok = act(c.t, (s) => { if (s.status === 'playing') return false; E.dealRound(s, seated, powersFor(c.t, seated)); });
@@ -1394,7 +1620,7 @@ function closedInfo(code) {
 const IDLE_CLOSE_MS = Number(process.env.IDLE_CLOSE_MS || 10 * 60_000);
 const IDLE_WARN_MS = Math.min(2 * 60_000, Math.round(IDLE_CLOSE_MS / 5));
 function idleDeadline(t) {
-  const anyoneHere = [...t.players.values()].some(isOnline);
+  const anyoneHere = humans(t).some((p) => p.sockets.size > 0);
   if (anyoneHere) t.emptySince = null; else if (!t.emptySince) t.emptySince = Date.now();
   return Math.min(t.lastActive + IDLE_CLOSE_MS, t.emptySince ? t.emptySince + IDLE_CLOSE_MS : Infinity);
 }
@@ -1403,6 +1629,7 @@ function sweepIdle() {
   for (const t of [...tables.values()]) {
     const closesAt = idleDeadline(t);
     if (now >= closesAt) { closeTable(t, 'idle'); continue; }
+    if (t.botMode) { if (t.quick && t.s.status === 'lobby' && now >= t.quick.fillBy + 4000 && !t.fillTimer) quickFill(t); driveBots(t); }
     const warn = now >= closesAt - IDLE_WARN_MS;
     if (warn && t.warnedFor !== closesAt) {
       t.warnedFor = closesAt; io.to(t.code).emit('idleWarn', { code: t.code, closesAt, now });

@@ -394,9 +394,9 @@ async function logout(token) { if (typeof token === 'string' && /^[a-f0-9]{48}$/
 /** One finished game: the winner gets a win, everyone who played gets a game played. */
 // With a single game, its board and the all-games board are the same, so only the all-games one is written.
 const boardOf = (g) => (!g || Object.keys(GAMES).length === 1 ? ALL : g);
-async function recordResult(game, winnerKey, playerKeys) {
+async function recordResult(game, winnerKey, playerKeys, min = 2) {
   const ps = [...new Set(playerKeys.filter(Boolean))];
-  if (ps.length < 2) return false;
+  if (ps.length < min) return false;
   const w = weekId(), g = boardOf(game), now = Date.now();
   lbCache.clear();
   if (r) { // one round trip
@@ -674,6 +674,11 @@ async function myFriends(key) {
     back: hasMail(a) && backsFor(n).includes(a.back) ? a.back : 'classic', backs: hasMail(a) ? backsFor(n) : ['classic'], list };
 }
 
+// ---------- form: each player's last 10 results (W/L), so Play now can match the computer players to them ----------
+const K_FORM = (key) => 'lc:form:' + key;
+async function formOf(key) { return String((await get(K_FORM(key))) || ''); }
+async function noteForm(key, won) { const f = ((await formOf(key)) + (won ? 'W' : 'L')).slice(-10); await set(K_FORM(key), f); return f; }
+
 // ---------- test players: made by an admin to try every power; kept out of ranks and new-player lists ----------
 const TESTERS = 'testers';
 async function testers() {
@@ -754,4 +759,4 @@ async function close() { if (r) { try { await flushChat(); await r.quit(); } cat
 // tests only: an account made under the older rules (names with spaces, PIN 1234)
 async function _legacy(name) { const salt = 'testsalt'; await set(K.acct(keyOf(name)), { name, salt, hash: await hashPin('1234', salt), created: Date.now() }); }
 
-module.exports = { _legacy, emailStart, emailVerify, setPinOnce, accountInfo, emailOn: () => Mailer.enabled(), slugOf, findBySlug, nameOfKey, noteMates, mates, isMate, init, login, checkName, fromSession, logout, recordResult, leaderboard, keyOf, persistent, close, savePush, pushSubs, dropPush, meta, setMeta, logChat, chatLog, allowPinReset, setNewPin, fbCreate, fbGet, fbList, fbUpdate, fbTodo, FB_STATUS, bumpStat, markActive, stats, newPlayers, signupStart, addDevice, creditRef, perksOf, setBack, myFriends, inviters, testers, makeTester, dropTester, LEVELS, GAMES };
+module.exports = { _legacy, emailStart, emailVerify, setPinOnce, accountInfo, emailOn: () => Mailer.enabled(), slugOf, findBySlug, nameOfKey, noteMates, mates, isMate, init, login, checkName, fromSession, logout, recordResult, leaderboard, keyOf, persistent, close, savePush, pushSubs, dropPush, meta, setMeta, logChat, chatLog, allowPinReset, setNewPin, fbCreate, fbGet, fbList, fbUpdate, fbTodo, FB_STATUS, bumpStat, markActive, stats, newPlayers, signupStart, addDevice, creditRef, perksOf, setBack, myFriends, inviters, formOf, noteForm, testers, makeTester, dropTester, LEVELS, GAMES };
