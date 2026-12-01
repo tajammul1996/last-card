@@ -1235,6 +1235,8 @@ html:not(.booted) #home,html:not(.booted) #tabbar{display:none}
 .pr-more[open] summary::after{transform:rotate(90deg)}
 .pr-more[open]{padding-bottom:10px}.pr-more .toggle{margin-top:8px}
 #practice .pr-go{position:sticky;bottom:calc(-26px - env(safe-area-inset-bottom));margin:0 -22px calc(-26px - env(safe-area-inset-bottom));padding:12px 22px calc(18px + env(safe-area-inset-bottom));background:var(--panel);display:flex;flex-direction:column;gap:8px;border-top:1px solid var(--line-2)}
+/* long names and larger text wrap instead of pushing the page sideways */
+.greet,.now h2,.t2-title,.hrow .t b,.sheet-card h2{overflow-wrap:anywhere}
 /* ===== v2 home ===== */
 .greet-wrap{display:flex;flex-direction:column;gap:6px}
 .greet-sub{margin:0;font-size:1rem;color:var(--soft)}

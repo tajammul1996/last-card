@@ -174,6 +174,14 @@ async function takeTurn(pg) { // play a card if one fits (picking a colour for a
       assert(!over, 'no sideways scrolling');
       await ctx.close(); console.log('  ok six players in one row'); }
 
+    // 5b. larger text (150%) with an 18-letter name: no sideways scrolling, the header stays on one line
+    { const h = await emailUser('uxlongername18chr'); const { ctx, pg } = await page(h.sess);
+      await pg.evaluate(() => { document.documentElement.style.fontSize = '150%'; }); await sleep(300);
+      const r = await pg.evaluate(() => ({ sw: document.documentElement.scrollWidth, w: innerWidth, logo: document.querySelector('#home .logo').getBoundingClientRect().height }));
+      assert(r.sw <= r.w + 1, `no sideways scrolling at 150% text (${r.sw} > ${r.w})`);
+      assert(r.logo < 60, 'logo on one line: ' + r.logo);
+      await ctx.close(); console.log('  ok larger text'); }
+
     // 6. Practice: Start is on screen without scrolling the sheet
     { const h = await emailUser('uxprac'); const { ctx, pg } = await page(h.sess);
       await pg.click('#rowPractice'); await sleep(600);
