@@ -128,21 +128,21 @@ h1,h2,h3{font-family:var(--display);font-weight:800;margin:0;text-wrap:balance}
 .h-rows{display:flex;flex-direction:column;gap:12px}
 .h-rows:empty{display:none}
 #nowBox:empty{display:none}
-.now{position:relative;display:flex;flex-direction:column;gap:12px;padding:18px;border-radius:22px;background:linear-gradient(160deg,rgba(255,201,74,.16),rgba(255,201,74,.04));border:1px solid rgba(255,201,74,.45)}
-.now .eye{margin:0;font:800 12px var(--body);letter-spacing:.1em;text-transform:uppercase;color:var(--gold);display:flex;align-items:center;gap:8px}
-.now .eye .hot{padding:2px 8px;border-radius:999px;background:#ff8a3d;color:#2a1200;letter-spacing:0;text-transform:none}
-.now h2{margin:0;font-family:var(--display);font-size:1.5rem;line-height:1.15}
-.now p{margin:0;font-size:0.9375rem;line-height:1.4;color:var(--soft)}
-.now .btn.gold{min-height:58px;font-size:1.125rem}
-.now .nwho{display:flex;align-items:center;gap:12px}
-.now .nwho>span:last-child{display:flex;flex-direction:column;gap:2px;min-width:0}
-.now .x{position:absolute;top:10px;right:10px;width:40px;height:40px;border-radius:999px;border:0;background:rgba(245,239,227,.08);color:var(--soft);display:grid;place-items:center}
-.now.teal{background:linear-gradient(160deg,rgba(110,231,242,.14),rgba(110,231,242,.03));border-color:rgba(110,231,242,.45)}
-.now.teal .eye{color:#6ee7f2}
-.now.calm{background:rgba(245,239,227,.05);border-color:rgba(245,239,227,.14)}
-.now .err:empty{display:none}
-.now .k-code{letter-spacing:.4em;text-align:center;font-size:1.375rem}
-.now .k-links{display:flex;justify-content:space-between;gap:12px}
+#nowBox .now{position:relative;display:flex;flex-direction:column;gap:12px;padding:18px;border-radius:22px;background:linear-gradient(160deg,rgba(255,201,74,.16),rgba(255,201,74,.04));border:1px solid rgba(255,201,74,.45)}
+#nowBox .now .eye{margin:0;font:800 12px var(--body);letter-spacing:.1em;text-transform:uppercase;color:var(--gold);display:flex;align-items:center;gap:8px}
+#nowBox .now .eye .hot{padding:2px 8px;border-radius:999px;background:#ff8a3d;color:#2a1200;letter-spacing:0;text-transform:none}
+#nowBox .now h2{margin:0;font-family:var(--display);font-size:1.5rem;line-height:1.15}
+#nowBox .now p{margin:0;font-size:0.9375rem;line-height:1.4;color:var(--soft)}
+#nowBox .now .btn.gold{min-height:58px;font-size:1.125rem}
+#nowBox .now .nwho{display:flex;align-items:center;gap:12px}
+#nowBox .now .nwho>span:last-child{display:flex;flex-direction:column;gap:2px;min-width:0}
+#nowBox .now .x{position:absolute;top:10px;right:10px;width:40px;height:40px;border-radius:999px;border:0;background:rgba(245,239,227,.08);color:var(--soft);display:grid;place-items:center}
+#nowBox .now.teal{background:linear-gradient(160deg,rgba(110,231,242,.14),rgba(110,231,242,.03));border-color:rgba(110,231,242,.45)}
+#nowBox .now.teal .eye{color:#6ee7f2}
+#nowBox .now.calm{background:rgba(245,239,227,.05);border-color:rgba(245,239,227,.14)}
+#nowBox .now .err:empty{display:none}
+#nowBox .now .k-code{letter-spacing:.4em;text-align:center;font-size:1.375rem}
+#nowBox .now .k-links{display:flex;justify-content:space-between;gap:12px}
 .stackav{display:flex}.stackav .av{border:2px solid var(--felt);margin-left:-8px}.stackav .av:first-child{margin-left:0}
 .hrows{display:flex;flex-direction:column;border-radius:18px;background:rgba(245,239,227,.05);border:1px solid rgba(245,239,227,.08);overflow:hidden}
 .hrow{display:flex;align-items:center;gap:12px;min-height:64px;padding:0 14px;border:0;border-bottom:1px solid rgba(245,239,227,.07);background:transparent;color:inherit;font:inherit;text-align:left;width:100%;cursor:pointer}
@@ -1236,7 +1236,7 @@ html:not(.booted) #home,html:not(.booted) #tabbar{display:none}
 .pr-more[open]{padding-bottom:10px}.pr-more .toggle{margin-top:8px}
 #practice .pr-go{position:sticky;bottom:calc(-26px - env(safe-area-inset-bottom));margin:0 -22px calc(-26px - env(safe-area-inset-bottom));padding:12px 22px calc(18px + env(safe-area-inset-bottom));background:var(--panel);display:flex;flex-direction:column;gap:8px;border-top:1px solid var(--line-2)}
 /* long names and larger text wrap instead of pushing the page sideways */
-.greet,.now h2,.t2-title,.hrow .t b,.sheet-card h2{overflow-wrap:anywhere}
+.greet,#nowBox .now h2,.t2-title,.hrow .t b,.sheet-card h2{overflow-wrap:anywhere}
 /* ===== v2 home ===== */
 .greet-wrap{display:flex;flex-direction:column;gap:6px}
 .greet-sub{margin:0;font-size:1rem;color:var(--soft)}

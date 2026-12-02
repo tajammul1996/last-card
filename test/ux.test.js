@@ -110,12 +110,13 @@ async function takeTurn(pg) { // play a card if one fits (picking a colour for a
       const stop = autoplay([mate.c]);
       await pg.evaluate(() => { const b = document.querySelector('#startBtn, #readyBtn'); if (b) b.click(); }); await mate.c.call('ready').catch(() => {});
       await until(() => pg.evaluate(() => !!document.querySelector('#drawPile')), 8000, 'round dealt');
-      let checked = false;
+      let checked = false, theirH = 0;
       for (let i = 0; i < 600 && !checked; i++) {
         if (await pg.evaluate(() => !!document.querySelector('#gMain.theirs'))) {
           const t = await pg.textContent('#turnBox');
           assert(/uxmate is playing/.test(t) && /You’re next/.test(t), 'turn box says who is playing and where you are: ' + t);
           assert(await pg.$('#turnBox .t2-who-av .av'), 'with their avatar');
+          theirH = await pg.evaluate(() => { const t = document.querySelector('.t2-tag.me'); return t && t.getBoundingClientRect().height; });
           const op = await pg.evaluate(() => getComputedStyle(document.querySelector('#hand')).opacity);
           assert(Number(op) < 0.8, 'your hand rests on their turn');
           await pg.click('#drawPile'); await sleep(200);
@@ -126,6 +127,8 @@ async function takeTurn(pg) { // play a card if one fits (picking a colour for a
       assert(checked, 'saw their turn');
       // 3. your turn, then the connection drops: the turn is held, the clock paused, nothing tappable
       await until(() => myTurn(pg), 30000, 'my turn again');
+      const mineH = await pg.evaluate(() => { const t = document.querySelector('.t2-tag.me'); return t && t.getBoundingClientRect().height; });
+      assert(theirH && Math.abs(mineH - theirH) < 1, `your seat tile keeps its size on your turn (${theirH} → ${mineH})`);
       pg.__off = true; await pg.evaluate(() => window.__net.down());
       await until(() => pg.evaluate(() => !!document.querySelector('#gMain.held')), 8000, 'held state');
       const tb = await pg.textContent('#turnBox');
