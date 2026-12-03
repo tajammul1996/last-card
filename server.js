@@ -192,6 +192,9 @@ const io = new Server(server, { pingInterval: 10_000, pingTimeout: 10_000, maxHt
 // ---------- state ----------
 /** code -> { code, created, lastActive, rev, names, chat, players: Map<id, player>, s } */
 const tables = new Map();
+// Every phone shows the shuffle and deal (about 2 s) before the round starts: the turn clock, the idle timer
+// and the computer players all start after it.
+const DEAL_MS = Number(process.env.DEAL_MS || 2050);
 /** account key -> code of that player's own table (what saylastcard.com/t/<them> opens) */
 const homes = new Map();
 function setHome(t, key, name) { t.home = key; t.homeName = name; homes.set(key, t.code); }
@@ -454,7 +457,7 @@ function autoDeal(t) {
   if (t.botMode || fillOn(t)) settleBots(t);
   const seated = seatedOrder(t); if (seated.length < 2) return;
   t.ready = null;
-  if (act(t, (s) => { if (s.status === 'playing') return false; E.dealRound(s, seated, powersFor(t, seated)); })) Accounts.bumpStat('deals').catch(() => {});
+  if (act(t, (s) => { if (s.status === 'playing') return false; E.dealRound(s, seated, powersFor(t, seated)); s.turnAt += DEAL_MS; })) Accounts.bumpStat('deals').catch(() => {});
 }
 
 function plainLog(t) {
@@ -609,7 +612,7 @@ function startQuick(t) {
   const seated = seatedOrder(t); if (seated.length < 2) return;
   const waited = t.quick ? Date.now() - t.quick.at : 0;
   t.quick = null;
-  if (act(t, (s) => { if (s.status === 'playing') return false; E.dealRound(s, seated, powersFor(t, seated)); })) {
+  if (act(t, (s) => { if (s.status === 'playing') return false; E.dealRound(s, seated, powersFor(t, seated)); s.turnAt += DEAL_MS; })) {
     Accounts.bumpStat('deals').catch(() => {});
     const people = humans(t);
     for (const p of people) trackPlayer(t, p, 'play_now_started', { seconds_waited: Math.round(waited / 1000), people: people.length, computer_players: seated.length - people.length, own_table: !t.pn });
@@ -650,7 +653,7 @@ function driveBots(t) {
   if (cur && cur.bot && t.botKey !== key) {
     t.botKey = key; clearTimeout(t.botTimer);
     const move = Bots.choose(s, curId, cur.bot, skillOf(t));
-    t.botTimer = setTimeout(() => botMove(t, curId, key, move), Math.round(Bots.delay(s, curId, cur.bot, move) * BOT_SPEED));
+    t.botTimer = setTimeout(() => botMove(t, curId, key, move), Math.round(Bots.delay(s, curId, cur.bot, move) * BOT_SPEED) + Math.max(0, s.turnAt - Date.now()));
   }
   // someone forgot to call Last card
   if (s.unsafe && t.unsafeKey !== s.unsafe + ':' + s.unsafeV) {
@@ -1474,7 +1477,7 @@ io.on('connection', (socket) => {
     if (fillOn(c.t) || hasBots(c.t)) settleBots(c.t);
     const seated = seatedOrder(c.t);
     if (seated.length < 2) return ack({ ok: false, error: 'You need at least 2 players.' });
-    const ok = act(c.t, (s) => { if (s.status === 'playing') return false; E.dealRound(s, seated, powersFor(c.t, seated)); });
+    const ok = act(c.t, (s) => { if (s.status === 'playing') return false; E.dealRound(s, seated, powersFor(c.t, seated)); s.turnAt += DEAL_MS; });
     if (ok) Accounts.bumpStat('deals').catch(() => {});
     ack({ ok });
     if (ok && c.s.round === 1) alertAdmins('start', c.t).catch(() => {});

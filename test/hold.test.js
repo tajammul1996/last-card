@@ -4,6 +4,7 @@ process.env.PORT = 3992;
 process.env.RATE_LIMIT = 100000;
 process.env.HOLD_MS = '900';
 process.env.OFF_SKIP_MS = '300';
+process.env.DEAL_MS = '0'; // this is about holding a turn, not the deal animation
 delete process.env.REDIS_URL; delete process.env.STORE_URL;
 const { ready } = require('../server.js');
 const { io } = require('socket.io-client');

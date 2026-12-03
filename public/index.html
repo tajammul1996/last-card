@@ -1237,6 +1237,14 @@ html:not(.booted) #home,html:not(.booted) #tabbar{display:none}
 #practice .pr-go{position:sticky;bottom:calc(-26px - env(safe-area-inset-bottom));margin:0 -22px calc(-26px - env(safe-area-inset-bottom));padding:12px 22px calc(18px + env(safe-area-inset-bottom));background:var(--panel);display:flex;flex-direction:column;gap:8px;border-top:1px solid var(--line-2)}
 /* long names and larger text wrap instead of pushing the page sideways */
 .greet,#nowBox .now h2,.t2-title,.hrow .t b,.sheet-card h2{overflow-wrap:anywhere}
+/* ===== deal and power animations ===== */
+.fxa{position:fixed;z-index:46;pointer-events:none;display:block;transform-origin:center}
+.fxa>.card{margin:0}
+.fx-ring{display:block;width:100%;height:100%;border-radius:18px;border:3px solid var(--pw);box-shadow:0 0 24px rgba(182,156,255,.6)}
+.fx-ring.gold{border-color:var(--gold);box-shadow:0 0 24px rgba(255,201,74,.55)}
+.fx-shield{display:block;width:100%;height:100%;border-radius:24px;border:3px solid var(--pw);background:radial-gradient(circle at 50% 40%,rgba(182,156,255,.32),rgba(182,156,255,.06) 70%);box-shadow:0 0 30px rgba(182,156,255,.55),inset 0 0 20px rgba(182,156,255,.3)}
+.fx-pend{display:grid;place-items:center;width:100%;height:100%;border-radius:999px;background:#ff8a3d;color:#2a1200;font:800 0.9375rem var(--body)}
+.fx-blocked{display:grid;place-items:center;width:100%;height:100%;border-radius:10px;border:3px solid var(--pw);color:var(--pw);background:rgba(11,33,50,.88);font:800 1.0625rem var(--display)}
 /* ===== v2 home ===== */
 .greet-wrap{display:flex;flex-direction:column;gap:6px}
 .greet-sub{margin:0;font-size:1rem;color:var(--soft)}

@@ -30,7 +30,7 @@ let fbItems = [], fbUnread = 0, fbFrom = 'home', fbView = 'list', fbOpenId = nul
 let idleTimer = null, idleAt = 0; // idle-close countdown
 let admData = null, admTimer = null, admTab = 'tables', adminWatching = null; // admin (see below)
 let view = 'home', curCode = null, G = null, boardFrom = 'home', boardGame = 'all', boardPeriod = 'week';
-let armedCall = false, seenV = -1, lastTopV = -1, pendingWild = null, scrollToPlayable = false;
+let armedCall = false, seenV = -1, lastTopV = '', pendingWild = null, scrollToPlayable = false;
 let chatMsgs = [], unread = 0, afterSignIn = null, recorded = null, authJoinLabel = '', myRefs = null;
 let welcomeName = ''; // a brand-new player: Home says Welcome until their first game
 // offline the Socket.IO script may be missing: a stand-in keeps the app (and practice) working
@@ -49,7 +49,10 @@ const Snd = {
   play(name) {
     if (!this.on) return; this.unlock(); if (!this.ctx || this.ctx.state !== 'running') return;
     try {
-      if (name === 'turn') { this.tone(659.25, 0, 0.55, 'sine', 0.07); this.tone(987.77, 0.14, 0.8, 'sine', 0.055); }
+      if (name === 'shuffle') { for (let i = 0; i < 10; i++) this.tone(2400 + Math.random() * 1600, i * 0.045, 0.03, 'triangle', 0.018); }
+      else if (name === 'deal') { this.tone(1700 + Math.random() * 300, 0, 0.035, 'triangle', 0.022); }
+      else if (name === 'power') { [783.99, 1174.66, 1567.98].forEach((f, i) => this.tone(f, i * 0.06, 0.4, 'sine', 0.045)); }
+      else if (name === 'turn') { this.tone(659.25, 0, 0.55, 'sine', 0.07); this.tone(987.77, 0.14, 0.8, 'sine', 0.055); }
       else if (name === 'chat') { this.tone(1046.5, 0, 0.12, 'sine', 0.05); this.tone(1318.5, 0.06, 0.14, 'sine', 0.04); }
       else if (name === 'nudge') { this.tone(880, 0, 0.18, 'triangle', 0.08); this.tone(880, 0.22, 0.18, 'triangle', 0.08); }
       else if (name === 'win') { [523.25, 659.25, 783.99, 1046.5].forEach((f, i) => this.tone(f, i * 0.12, 0.3, 'triangle', 0.14)); [523.25, 659.25, 783.99, 1046.5].forEach((f) => this.tone(f, 0.55, 1.3, 'triangle', 0.08)); this.tone(1318.5, 0.55, 1.3, 'sine', 0.05); }
@@ -175,7 +178,7 @@ const POWER_INFO = {
   double: { name: 'Double', back: 'holo', lvl: 'fame', line: 'Use two powers each game instead of one.' },
 };
 const POWERS_BY_LVL = { dealer: ['swap'], boss: ['swap', 'shield'], legend: ['swap', 'shield', 'wild'], fame: ['swap', 'shield', 'wild'] };
-let swapMode = false;
+let swapMode = false, swapSlot = null; // swapSlot: where the card you gave up sat, so the new one lands there
 function powerState() {
   if (!G || G.status !== 'playing' || G.admin || !G.powers || !G.powers.me || (G.settings && G.settings.powers === false)) return null;
   const p = G.powers.me, myTurn = G.order[G.turn] === G.me;
@@ -1894,7 +1897,7 @@ $('#boardBack').onclick = () => { if (boardFrom === 'game' && curCode) { show('g
 /* ---------- game shell ---------- */
 function enterGame(code) {
   if (curCode !== code) {
-    curCode = code; G = null; seenV = -1; lastTopV = -1; armedCall = false; chatMsgs = []; unread = 0; recorded = null; updateBadge(); renderChat();
+    curCode = code; G = null; seenV = -1; lastTopV = ''; armedCall = false; chatMsgs = []; unread = 0; recorded = null; updateBadge(); renderChat();
     $('#gMain').innerHTML = '<div class="center"><p class="note">Loading the table…</p></div>';
   }
   show('game'); setHash(code); $('#gCode').textContent = code;
@@ -2080,6 +2083,10 @@ function onState(s) {
   const sameRound = !!(prev && prev.status === 'playing' && G.status === 'playing' && prev.round === G.round);
   qAdvance = sameRound && !flipRing && prev.turn !== G.turn;
   const fx = sameRound ? fxFrom(prev) : null;
+  const lgNew = (G.log || []).slice(-1)[0], pwNew = sameRound && lgNew && lgNew.kind === 'power' && lgNew.v > (prev.v || 0) ? lastPower() : null;
+  if (fx && pwNew) fx.draws = {}; // a Wild from a power isn't a card from the draw pile
+  const dealNew = G.status === 'playing' && (!prev || prev.status !== 'playing' || prev.round !== G.round) && !!prev && view === 'game' && G.order.length > 1;
+  dealFx = dealNew;
   const from = fx && fx.played ? playedFromRect(fx.by) : null;
   fxFlying = !!from && !reducedMotion();
   if (G.status === 'playing' && (!prev || prev.status !== 'playing' || prev.round !== G.round)) { dealtAt = Date.now(); $$('#toasts .toast.win').forEach((t) => t.remove()); } // a fresh deal clears "joined" toasts
@@ -2087,6 +2094,22 @@ function onState(s) {
   render();
   fxFlying = false;
   if (fx && view === 'game') runFx(fx, from);
+  // an animation must never get in the way of the game: if one fails, jump to the real board
+  if (dealNew && view === 'game') {
+    // the dealt cards stay hidden from this frame on; the shuffle is built one frame later so the table paints first
+    const hid = reducedMotion() ? [] : $$('#hand .hcard .card, #gMain .discard .card');
+    hid.forEach((e) => { e.style.visibility = 'hidden'; }); fxDone(() => { hid.forEach((e) => { e.style.visibility = ''; }); dealFx = false; });
+    const wait = {}; fxTimers.push(wait);
+    requestAnimationFrame(() => { if (!fxTimers.includes(wait)) return; fxTimers = fxTimers.filter((x) => x !== wait); try { playDeal(); } catch (e) { skipFx(); setTimeout(() => { throw e; }); } });
+  } else dealFx = false;
+  if (pwNew && view === 'game') {
+    // the new card stays hidden from this frame on; the flight is built one frame later so the board paints first
+    const fresh = pwNew.u === G.me && $('#hand .hcard.pwf .card');
+    if (fresh && !reducedMotion()) { fresh.style.visibility = 'hidden'; fxDone(() => { fresh.style.visibility = ''; }); }
+    const go = () => { try { playPower(pwNew.u, pwNew.k.toLowerCase(), prev); } catch (e) { skipFx(); setTimeout(() => { throw e; }); } };
+    const wait = {}; fxTimers.push(wait); // a tap in between clears it: no animation then
+    requestAnimationFrame(() => { if (!fxTimers.includes(wait)) return; fxTimers = fxTimers.filter((x) => x !== wait); go(); });
+  }
   maybeMissed();
 }
 // back after losing signal and being skipped: say so once, and that your cards are safe
@@ -2521,7 +2544,7 @@ socket.on('joinRequest', (m) => { if (m && m.code === curCode) { Snd.play('chat'
 function wireClaim() { $$('#gMain [data-claim]').forEach((b) => { b.onclick = () => send('claimHost'); }); }
 
 /* ---------- table ---------- */
-function turnLeft() { if (G && G.practice) return IDLE_SKIP_S; return Math.max(0, IDLE_SKIP_S - Math.floor((Date.now() - G.clockSkew - (G.turnAt || 0)) / 1000)); }
+function turnLeft() { if (G && G.practice) return IDLE_SKIP_S; return Math.min(IDLE_SKIP_S, Math.max(0, IDLE_SKIP_S - Math.floor((Date.now() - G.clockSkew - (G.turnAt || 0)) / 1000))); }
 function clockText(sec) { return G && G.practice ? '' : '0:' + String(sec).padStart(2, '0'); }
 function renderTable() {
   const prevScroll = $('#hand') ? $('#hand').scrollLeft : 0;
@@ -2547,7 +2570,7 @@ function renderTable() {
   const wide = isWide(), small = window.innerHeight < 760;
   if (!wide) { renderPhoneTable({ prevScroll, seated, hand, myTurn, hint, R, small }); return; }
   const ring = ringHTML(myTurn);
-  lastTopV = G.v; flipRing = false;
+  lastTopV = topKey(); flipRing = false;
   $('#gMain').innerHTML = `
     <div class="center" style="gap:8px;padding-top:4px">
       ${ring}
@@ -2691,7 +2714,7 @@ function ringHTMLTurn(busy) {
 function renderPhoneTable({ prevScroll, seated, hand, myTurn, R }) {
   const top = G.top, playing = G.status === 'playing';
   const k = tableScale(), P = Math.round(104 * k), D = Math.round(84 * k), small = k < 0.75;
-  const fresh = lastTopV !== G.v;
+  const fresh = lastTopV !== topKey() && !dealFx;
   const held = heldNow();
   const tb = held ? { title: 'Your turn is held', hint: heldHint(held) } : turnBoxText(myTurn, seated);
   const busy = pendingPlay && pendingPlay.v === G.v;
@@ -2725,7 +2748,7 @@ function renderPhoneTable({ prevScroll, seated, hand, myTurn, R }) {
       <div class="handwrap q2 ${myTurn ? 'myturn' : ''}" id="handwrap"><button class="scrollbtn l" id="scrL" aria-label="Scroll hand left" hidden>‹</button><div class="hand" id="hand"></div><button class="scrollbtn r" id="scrR" aria-label="Scroll hand right" hidden>›</button></div>`
       : over ? '' : watchPanelHTML()}
     ${over ? overHTML() : ''}`;
-  lastTopV = G.v; flipRing = false; qAdvance = false;
+  lastTopV = topKey(); flipRing = false; qAdvance = false;
   if (!over) wireWatchPanel();
   renderActions();
   if (seated && !over) renderHand(hand, myTurn, prevScroll, R);
@@ -2852,6 +2875,175 @@ function orbit(c) {
   const el = fxLayer(`<svg viewBox="0 0 200 200" width="100%" height="100%"><path d="M 104 8 A 92 92 0 0 1 192 100" fill="none" stroke="#ffc94a" stroke-width="4" stroke-linecap="round"/><polygon points="90,8 105,0 105,16" fill="#ffc94a"/><path d="M 96 192 A 92 92 0 0 1 8 100" fill="none" stroke="#ffc94a" stroke-width="4" stroke-linecap="round"/><polygon points="110,192 95,184 95,200" fill="#ffc94a"/></svg>`, c.x, c.y, 200, 200);
   el.animate([{ transform: 'rotate(0)', opacity: 0 }, { opacity: 1, offset: 0.12 }, { transform: 'rotate(-300deg)', opacity: 1, offset: 0.8 }, { transform: 'rotate(-360deg)', opacity: 0 }], { duration: 750, easing: 'ease-in-out' }).onfinish = () => el.remove();
 }
+/* ---------- shuffle, deal and powers ----------
+   They start from the server's new state: the board underneath is already drawn as it really is, and these
+   play on top. A tap anywhere jumps to the end; nothing waits for them. Less motion: short fades. */
+let dealFx = false, fxRun = [], fxTimers = [], fxEnd = [];
+const DEAL_MS_C = 2050; // same as the server's DEAL_MS: practice waits for the deal too
+const topKey = () => G ? `${G.round}:${G.pile}:${G.top}` : '';
+function fxAt(html, r) {
+  const el = document.createElement('div'); el.className = 'fxa'; el.innerHTML = html || '';
+  Object.assign(el.style, { left: r.left + 'px', top: r.top + 'px', width: r.width + 'px', height: r.height + 'px' });
+  document.body.appendChild(el); return el;
+}
+function fxAnim(el, frames, o) { const a = el.animate(frames, { fill: 'both', easing: 'cubic-bezier(.2,.8,.2,1)', ...o }); fxRun.push(a); a.onfinish = () => { fxRun = fxRun.filter((x) => x !== a); if (o && o.remove !== false) el.remove(); }; return a; }
+function fxLater(ms, f) { const t = setTimeout(() => { fxTimers = fxTimers.filter((x) => x !== t); f(); }, ms); fxTimers.push(t); }
+function fxDone(f) { fxEnd.push(f); }
+// anything left on screen once its moment has passed goes away
+const fxSweep = () => {
+  $$('.fxa').forEach((e) => { if (!e.getAnimations().some((a) => a.playState === 'running')) e.remove(); });
+  if (!fxRun.length && !fxTimers.length) { const ends = fxEnd; fxEnd = []; ends.forEach((f) => { try { f(); } catch (e) {} }); }
+};
+function skipFx() {
+  const r = fxRun, ts = fxTimers, ends = fxEnd; fxRun = []; fxTimers = []; fxEnd = [];
+  ts.forEach(clearTimeout); r.forEach((a) => { try { a.finish(); } catch (e) {} });
+  $$('.fxa').forEach((e) => e.remove()); ends.forEach((f) => { try { f(); } catch (e) {} });
+  dealFx = false;
+}
+document.addEventListener('pointerdown', () => { if (fxRun.length || fxTimers.length) skipFx(); }, true);
+// read-only peek for the browser tests
+window.__lcfx = () => ({ running: fxRun.length + fxTimers.length, dealing: dealFx, v: G && G.v, top: G && G.top, hand: G && G.hand ? G.hand.slice().sort().join() : '', left: G && G.status === 'playing' ? turnLeft() : null });
+const shrinkTo = (from, r, k) => ({ left: r.left + r.width / 2 - (from.width * k) / 2, top: r.top + r.height / 2 - (from.height * k) / 2 });
+// reveal a real card that was hidden under the animation: it turns face up
+function turnUp(el, delay) {
+  fxLater(delay, () => { el.style.visibility = ''; if (!reducedMotion()) fxAnim(el, [{ transform: 'scaleX(.02)' }, { transform: 'none' }], { duration: 110, easing: 'ease-out', remove: false }); });
+}
+function flipAway(ghost, delay) { fxAnim(ghost, [{ transform: ghost.dataset.t || 'none' }, { transform: (ghost.dataset.t || '') + ' scaleX(.02)' }], { duration: 110, delay, easing: 'ease-in' }); }
+function playDeal() {
+  skipFx(); dealFx = true;
+  const deck = $('#drawPile'), pile = $('#gMain .discard .card'), cards = [...$$('#hand .hcard')].map((h) => h.querySelector('.card') || h);
+  const hide = [...cards, pile].filter(Boolean);
+  if (!deck || reducedMotion() || !document.body.animate) { hide.forEach((e) => e.animate && e.animate([{ opacity: 0 }, { opacity: 1 }], { duration: 300 })); dealFx = false; return; }
+  hide.forEach((e) => { e.style.visibility = 'hidden'; }); fxDone(() => hide.forEach((e) => { e.style.visibility = ''; }));
+  fxDone(() => { dealFx = false; });
+  const dr = (deck.querySelector('.card:last-child') || deck).getBoundingClientRect(), bw = Math.round(dr.width), box = { left: dr.left, top: dr.top, width: dr.width, height: dr.height };
+  const back = () => backHTML(bw, '', G.deckBack);
+  // 1 · shuffle: two halves split and riffle back together
+  fxLater(300, () => Snd.play('shuffle'));
+  for (let i = 0; i < 8; i++) {
+    const left = i % 2 === 0, k = i >> 1, el = fxAt(back(), box), dx = left ? -48 : 48, r = left ? -8 : 8;
+    const back0 = (200 + k * 70 + (left ? 0 : 35)) / 500;
+    fxAnim(el, [{ transform: `translateY(${-k * 2}px)` }, { transform: `translate(${dx}px,${6 - k * 2}px) rotate(${r}deg)`, offset: 0.26 }, { transform: `translate(${dx}px,${6 - k * 2}px) rotate(${r}deg)`, offset: back0 }, { transform: `translateY(${-k * 3}px)`, offset: Math.min(1, back0 + 0.2) }, { transform: `translateY(${-k * 3}px)` }], { duration: 550, delay: 300 });
+  }
+  // 2 · deal: face down, one at a time, round the table in play order
+  const n = G.order.length, gap = 800 / (7 * n), mine = G.order.includes(G.me);
+  for (let lap = 0; lap < 7; lap++) for (let j = 0; j < n; j++) {
+    const u = G.order[(G.turn + j) % n], t = 850 + (lap * n + j) * gap;
+    // each card is made when it sets off, so no single frame has to build them all
+    if (u === G.me && mine) {
+      const c = cards[lap]; if (!c) continue;
+      const flipAt = 1700 + lap * 30;
+      fxLater(t, () => {
+        const tr = c.getBoundingClientRect(), k = tr.width / bw, to = shrinkTo(box, tr, k);
+        const el = fxAt(back(), box); const end = `translate(${to.left - box.left}px,${to.top - box.top}px) scale(${k})`;
+        el.dataset.t = end; el.style.transformOrigin = 'center';
+        fxAnim(el, [{ transform: 'none' }, { transform: end, offset: Math.max(0.02, Math.min(0.95, 300 / (flipAt - t))) }, { transform: end }], { duration: Math.max(60, flipAt - t), remove: false });
+        fxLater(Math.max(60, flipAt - t), () => { flipAway(el, 0); });
+      });
+      turnUp(c, flipAt + 110);
+    } else {
+      const a = avEl(u); if (!a) continue;
+      fxLater(t, () => {
+        const to = shrinkTo(box, a.getBoundingClientRect(), 0.42), el = fxAt(back(), box);
+        fxAnim(el, [{ transform: 'none' }, { transform: `translate(${to.left - box.left}px,${to.top - box.top}px) scale(.42) rotate(-10deg)`, opacity: 1, offset: 0.92 }, { transform: `translate(${to.left - box.left}px,${to.top - box.top}px) scale(.42) rotate(-10deg)`, opacity: 0 }], { duration: 280 });
+      });
+    }
+    if (n < 5 || j === 0) fxLater(t, () => Snd.play('deal'));
+  }
+  // 3 · the first card turns up onto the pile
+  if (pile) {
+    fxLater(1750, () => {
+      const pr = pile.getBoundingClientRect(), k = pr.width / bw, to = shrinkTo(box, pr, k), el = fxAt(back(), box);
+      el.dataset.t = `translate(${to.left - box.left}px,${to.top - box.top}px) scale(${k})`;
+      fxAnim(el, [{ transform: 'none' }, { transform: el.dataset.t }], { duration: 150, remove: false });
+      fxLater(150, () => flipAway(el, 0));
+    });
+    turnUp(pile, 2010);
+  }
+  fxLater(2800, fxSweep);
+  // 4 · who goes first
+  fxLater(2050, () => {
+    dealFx = false;
+    const a = avEl(G.order[G.turn]); if (!a) return;
+    const ring = fxAt('<i class="fx-ring gold"></i>', a.getBoundingClientRect());
+    fxAnim(ring, [{ transform: 'scale(1)', opacity: 1 }, { transform: 'scale(1.6)', opacity: 0 }], { duration: 600, easing: 'ease-out' });
+  });
+}
+// a power: what it did travels across the table
+function playPower(u, k, prev) {
+  if (!['swap', 'wild', 'shield'].includes(k)) return;
+  Snd.play('power'); fxLater(2700, fxSweep);
+  const deck = $('#drawPile'), pileEl = $('#gMain .discard .card'), you = u === G.me;
+  const less = reducedMotion() || !document.body.animate;
+  const dr = deck && (deck.querySelector('.card:last-child') || deck).getBoundingClientRect();
+  const wiggle = (at) => fxLater(at, () => { if (deck && deck.animate) deck.animate([{ transform: 'none' }, { transform: 'rotate(-5deg) translateX(-6px)' }, { transform: 'rotate(4deg) translateX(5px)' }, { transform: 'none' }], { duration: 230 }); });
+  const seat = !you && avEl(u) ? avEl(u).getBoundingClientRect() : null;
+  const freshEl = you ? $('#hand .hcard.pwf .card') || $('#hand .hcard.pwf') : null;
+  if (less) { if (freshEl && freshEl.animate) freshEl.animate([{ opacity: 0 }, { opacity: 1 }], { duration: 300 }); return; }
+  if (k === 'swap' && you && swapSlot && dr && freshEl) {
+    const r0 = swapSlot.rect, old = fxAt(cardHTML(swapSlot.code, { w: r0.width }), r0), bw = dr.width;
+    freshEl.style.visibility = 'hidden'; fxDone(() => { freshEl.style.visibility = ''; });
+    // your card lifts, turns face down, goes into the deck
+    fxAnim(old, [{ transform: 'none' }, { transform: 'translateY(-44px) scale(1.06)', offset: 0.65 }, { transform: 'translateY(-44px) scale(1.06) scaleX(.02)' }], { duration: 340 });
+    const down = fxAt(backHTML(r0.width, '', G.deckBack), r0), k0 = bw / r0.width, to = shrinkTo(r0, dr, k0);
+    fxAnim(down, [{ transform: 'translateY(-44px) scale(1.06) scaleX(.02)', opacity: 1 }, { transform: 'translateY(-44px) scale(1.06)', offset: 0.2 }, { transform: `translate(${to.left - r0.left}px,${to.top - r0.top}px) scale(${k0})`, offset: 0.95 }, { transform: `translate(${to.left - r0.left}px,${to.top - r0.top}px) scale(${k0})`, opacity: 0 }], { duration: 480, delay: 340 });
+    wiggle(820);
+    // the top card comes back to the same place and turns over
+    fxLater(1050, () => {
+      const fe = $('#hand .hcard.pwf .card') || freshEl, fr = fe.getBoundingClientRect(), k1 = fr.width / bw, to2 = shrinkTo(dr, fr, k1), up = fxAt(backHTML(bw, '', G.deckBack), dr);
+      up.dataset.t = `translate(${to2.left - dr.left}px,${to2.top - dr.top}px) scale(${k1})`;
+      fxAnim(up, [{ transform: 'none' }, { transform: up.dataset.t }], { duration: 360, remove: false });
+      fxLater(360, () => flipAway(up, 0));
+    });
+    turnUp(freshEl, 1520);
+    fxLater(1520, () => { const ring = fxAt('<i class="fx-ring"></i>', freshEl.getBoundingClientRect()); fxAnim(ring, [{ transform: 'scale(.8)', opacity: 1 }, { transform: 'scale(1.5)', opacity: 0 }], { duration: 500 }); });
+    swapSlot = null;
+  } else if (k === 'wild' && you && freshEl) {
+    const btn = $('[data-a="pw"]') || $('#hand'), br = btn.getBoundingClientRect(), fr = freshEl.getBoundingClientRect();
+    freshEl.style.visibility = 'hidden'; fxDone(() => { freshEl.style.visibility = ''; });
+    const burst = fxAt('<i class="fx-ring"></i>', { left: br.left + br.width / 2 - 40, top: br.top + br.height / 2 - 40, width: 80, height: 80 });
+    fxAnim(burst, [{ transform: 'scale(.3)', opacity: 1 }, { transform: 'scale(1.6)', opacity: 0 }], { duration: 400, easing: 'ease-out' });
+    // it grows out of the button, rises, then flies to its place in your hand (measured when it sets off)
+    const apex = { left: br.left + br.width / 2 - fr.width / 2 - 40, top: br.top - 110 - fr.height / 2, width: fr.width, height: fr.height };
+    const el = fxAt(cardHTML('wW', { w: fr.width }), apex), ox = br.left + br.width / 2 - (apex.left + apex.width / 2), oy = br.top + br.height / 2 - (apex.top + apex.height / 2);
+    fxAnim(el, [{ transform: `translate(${ox}px,${oy}px) scale(.3) rotate(-30deg)`, opacity: 0 }, { transform: 'scale(1.15)', opacity: 1, offset: 0.6 }, { transform: 'scale(1.15)' }], { duration: 500, delay: 50, remove: false });
+    fxLater(560, () => {
+      const fe = $('#hand .hcard.pwf .card') || freshEl, f2 = fe.getBoundingClientRect();
+      fxAnim(el, [{ transform: 'scale(1.15)' }, { transform: `translate(${f2.left - apex.left}px,${f2.top - apex.top}px)` }], { duration: 450 });
+    });
+    turnUp(freshEl, 1010);
+  } else if (k === 'shield') {
+    const target = you ? $('#hand') : $(`#gMain [data-u="${CSS.escape(u)}"]`); if (!target) return;
+    const tr = target.getBoundingClientRect(), n = (prev && prev.pending) || 2;
+    const sh = fxAt('<i class="fx-shield"></i>', { left: tr.left - 6, top: tr.top - 6, width: tr.width + 12, height: tr.height + 12 });
+    fxAnim(sh, [{ transform: 'scale(.85)', opacity: 0 }, { transform: 'none', opacity: 1, offset: 0.12 }, { transform: 'none', opacity: 1, offset: 0.55 }, { transform: 'scale(1.04)', opacity: 1, offset: 0.6 }, { transform: 'none', opacity: 1, offset: 0.75 }, { transform: 'none', opacity: 0 }], { duration: 2000 });
+    const pr = pileEl ? pileEl.getBoundingClientRect() : tr, from = { left: pr.right - 24, top: pr.top - 12, width: 48, height: 30 };
+    const badge = fxAt(`<span class="fx-pend">+${n}</span>`, from);
+    const hx = tr.left + tr.width / 2 - 24 - from.left, hy = (you ? tr.top + 10 : tr.top + tr.height / 2 - 15) - from.top;
+    fxAnim(badge, [{ transform: 'scale(1)' }, { transform: 'scale(1.3)', offset: 0.3 }, { transform: `translate(${hx}px,${hy}px) scale(1.5)`, offset: 0.7, easing: 'cubic-bezier(.6,0,.9,.4)' }, { transform: `translate(${hx + 120}px,${hy - 160}px) scale(.8) rotate(40deg)`, opacity: 0 }], { duration: 1500, delay: 200 });
+    fxLater(1250, () => {
+      const st = fxAt(`<span class="fx-blocked">Blocked +${n}</span>`, { left: tr.left + tr.width / 2 - 70, top: (you ? tr.top - 46 : tr.bottom + 6), width: 140, height: 40 });
+      fxAnim(st, [{ transform: 'scale(1.6) rotate(-8deg)', opacity: 0 }, { transform: 'rotate(-8deg)', opacity: 1, offset: 0.12 }, { transform: 'rotate(-8deg)', opacity: 1, offset: 0.85 }, { transform: 'rotate(-8deg)', opacity: 0 }], { duration: 1500 });
+      if (target.animate) target.animate([{ transform: 'none' }, { transform: 'translateY(3px)' }, { transform: 'none' }], { duration: 180 });
+    });
+  } else if (seat && dr && (k === 'swap' || k === 'wild')) {
+    const bw = dr.width, s0 = shrinkTo(dr, seat, 0.42);
+    const ring = fxAt('<i class="fx-ring"></i>', { left: seat.left - 8, top: seat.top - 8, width: seat.width + 16, height: seat.height + 16 });
+    fxAnim(ring, [{ transform: 'scale(.9)', opacity: 0 }, { transform: 'none', opacity: 1, offset: 0.2 }, { transform: 'none', opacity: 1, offset: 0.8 }, { transform: 'none', opacity: 0 }], { duration: 2200 });
+    const at = `translate(${s0.left - dr.left}px,${s0.top - dr.top}px) scale(.42)`;
+    if (k === 'swap') {
+      const a = fxAt(backHTML(bw, '', G.deckBack), dr);
+      fxAnim(a, [{ transform: at, opacity: 0 }, { transform: at, opacity: 1, offset: 0.05 }, { transform: 'none', opacity: 1, offset: 0.95 }, { transform: 'none', opacity: 0 }], { duration: 420, delay: 400 });
+      wiggle(820);
+      const b = fxAt(backHTML(bw, '', G.deckBack), dr);
+      fxAnim(b, [{ transform: 'none', opacity: 0 }, { transform: 'none', opacity: 1, offset: 0.05 }, { transform: at, opacity: 1, offset: 0.95 }, { transform: at, opacity: 0 }], { duration: 420, delay: 1060 });
+    } else {
+      const b = fxAt(backHTML(bw, '', G.deckBack), dr), above = `translate(${s0.left - dr.left + 30}px,${s0.top - dr.top - 70}px) scale(.42)`;
+      fxAnim(b, [{ transform: above + ' scale(.6)', opacity: 0 }, { transform: above + ' scale(1.6)', opacity: 1, offset: 0.35 }, { transform: at, opacity: 1, offset: 0.9 }, { transform: at, opacity: 0 }], { duration: 900, delay: 400 });
+      fxLater(1250, () => bump(u));
+    }
+  }
+}
 function wash(c, color) {
   const el = fxLayer('', c.x, c.y, 200, 200); el.classList.add('fx-wash'); el.style.setProperty('--wc', color);
   el.animate([{ transform: 'scale(.2)', opacity: 0.6 }, { transform: 'scale(5)', opacity: 0 }], { duration: 700, easing: 'ease-out' }).onfinish = () => el.remove();
@@ -2953,7 +3145,7 @@ function ringHTML(myTurn) {
         <button class="drawpile ${myTurn && !G.drew ? 'can' : ''}" id="drawPile" aria-label="Draw a card${isWide() ? ' (D)' : ''}, ${G.deckCount} left" style="width:calc(var(--dw) + 6px);height:calc(var(--dw) * 1.52 + 6px)">${backHTML('var(--dw)', 'shadow', G.deckBack)}${backHTML('var(--dw)', '', G.deckBack)}</button>
         <div class="discard-wrap">
           ${G.pending > 0 ? `<span class="stackb">+${G.pending}</span>` : ''}
-          <div class="discard" style="--cur:${cur}">${top ? cardHTML(top, { w: 'var(--cw)', cls: lastTopV !== G.v && !fxFlying ? 'pop' : '' }) : ''}</div>
+          <div class="discard" style="--cur:${cur}">${top ? cardHTML(top, { w: 'var(--cw)', cls: lastTopV !== topKey() && !fxFlying && !dealFx ? 'pop' : '' }) : ''}</div>
         </div>
       </div>
       <span class="dirlbl"><span class="curcol" style="--cur:${cur}"><i></i>${COLORS[G.color] || ''}</span>· ${G.dir === 1 ? '↻ clockwise' : '↺ anticlockwise'}</span>
@@ -2968,7 +3160,7 @@ function renderHand(hand, myTurn, prevScroll, R) {
   else if (myTurn && G.status === 'playing' && !swapMode) {
     const ok = idx.filter((i) => canPlay(hand[i], R));
     idx = ok.concat(idx.filter((i) => !ok.includes(i)));
-    if (pwFresh) { const li = hand.length - 1; idx.splice(idx.indexOf(li), 1); idx.unshift(li); }
+    if (pwFresh) { const li = hand.length - 1; idx.splice(idx.indexOf(li), 1); const at = G.fresh.kind === 'swap' && swapSlot && swapSlot.round === G.round ? Math.min(swapSlot.k, idx.length) : 0; idx.splice(at, 0, li); }
   }
   handOrder = idx;
   const wide = isWide(), w = wide ? (window.innerHeight < 820 ? 74 : 88) : window.innerWidth < 370 || window.innerHeight < 760 ? 66 : window.innerHeight >= 800 ? 80 : 74;
@@ -3016,7 +3208,9 @@ function renderHand(hand, myTurn, prevScroll, R) {
   $('#scrR').onclick = () => { el.scrollLeft += el.clientWidth * 0.7; };
   el.onclick = async (e) => {
     const b = e.target.closest('.card'); if (!b) return;
-    if (swapMode) { if (pwBusy) return; swapMode = false; pwBusy = true; const r = await send('power', { kind: 'swap', i: +b.dataset.i }, true); pwBusy = false; if (!r.ok) { toast(r.error || 'Couldn’t swap that card.'); render(); } return; }
+    if (swapMode) { if (pwBusy) return; swapMode = false; pwBusy = true;
+      const card = b.closest('.hcard'); swapSlot = { round: G.round, k: [...$$('#hand .hcard')].indexOf(card), code: G.hand[+b.dataset.i], rect: (card.querySelector('.card') || card).getBoundingClientRect() };
+      const r = await send('power', { kind: 'swap', i: +b.dataset.i }, true); pwBusy = false; if (!r.ok) { toast(r.error || 'Couldn’t swap that card.'); render(); } return; }
     tryPlay(+b.dataset.i, b);
   };
 }
@@ -3722,7 +3916,7 @@ function startPractice() {
   practice = { s, bots, level: prOpts.level, coach: !!prOpts.coach, seen: new Set(), hint: null, timer: null, extra: [] };
   curCode = PRACTICE; G = null; seenV = -1; lastTopV = -1; armedCall = false; chatMsgs = []; unread = 0; recorded = null;
   show('game'); setHash(''); $('#gCode').textContent = 'Practice';
-  E.dealRound(s, ['you', ...bots.map((b) => b.id)], practicePowers()); s.v++;
+  E.dealRound(s, ['you', ...bots.map((b) => b.id)], practicePowers()); s.turnAt += DEAL_MS_C; s.v++;
   practiceStat(); track('practice_started', { bots: bots.length, first_time: !load('lc-coach-done') });
   practiceEmit();
 }
@@ -3765,7 +3959,7 @@ function practiceAct(ev, d) {
   else if (ev === 'pass') ok = E.applyPass(s, 'you');
   else if (ev === 'lateCall') ok = E.applyLateCall(s, 'you', s.unsafeV);
   else if (ev === 'catch') ok = !!s.unsafe && s.unsafe !== 'you' && E.applyCatch(s, 'you', s.unsafe, s.unsafeV);
-  else if (ev === 'start') { if (s.status !== 'playing') { E.dealRound(s, ['you', ...practice.bots.map((b) => b.id)], practicePowers()); ok = true; practiceStat(); } }
+  else if (ev === 'start') { if (s.status !== 'playing') { E.dealRound(s, ['you', ...practice.bots.map((b) => b.id)], practicePowers()); s.turnAt += DEAL_MS_C; ok = true; practiceStat(); } }
   else if (ev === 'power') ok = E.applyPower(s, 'you', d.kind, d.i);
   else if (ev === 'away' || ev === 'leave') { endPractice(); return { ok: true }; }
   else return { ok: false };
@@ -3818,7 +4012,7 @@ function practiceSchedule() {
   const s = practice.s;
   if (s.status !== 'playing') return;
   const cur = s.order[s.turn];
-  if (cur !== 'you') practice.timer = setTimeout(() => botMove(cur), (s.drew ? 500 : 850) + Math.random() * 650);
+  if (cur !== 'you') practice.timer = setTimeout(() => botMove(cur), (s.drew ? 500 : 850) + Math.random() * 650 + Math.max(0, (s.turnAt || 0) - Date.now()));
   // someone forgot to call Last card: computers catch you (or fix their own slip) after a moment
   if (s.unsafe && !practice.extra.unsafeTag) {
     const tag = s.unsafe + ':' + s.unsafeV; practice.extra.unsafeTag = tag;
