@@ -347,6 +347,31 @@ function platformOf(ua) {
   ua = String(ua || '');
   return /iPhone|iPod/.test(ua) ? 'iphone' : /iPad/.test(ua) ? 'ipad' : /Android/.test(ua) ? 'android' : /Mac OS X/.test(ua) ? 'mac' : /Windows/.test(ua) ? 'windows' : /Linux/.test(ua) ? 'linux' : 'other';
 }
+// ---------- attribution: where a visit came from, and who invited whom ----------
+// The page sends its UTM tags (first and latest touch); only short, plain values get through. Who invited whom is
+// never taken from the page: see inviterFor, which works it out from the table itself.
+const UTM = ['utm_source', 'utm_medium', 'utm_campaign', 'utm_content', 'utm_term'];
+const tagOf = (v) => (typeof v === 'string' && v ? v.slice(0, 60).replace(/[^\w .:/@+-]/g, '') || null : null);
+function cleanAttr(a) {
+  if (!a || typeof a !== 'object') return null;
+  const out = {};
+  for (const k of UTM) { const v = tagOf(a[k]); if (v) out[k] = v; }
+  const ref = tagOf(a.referrer); if (ref) out.referrer = ref;
+  return Object.keys(out).length ? out : null;
+}
+const INVITE_KEEP_MS = 7 * 864e5, RECOVERY_KEEP_MS = 30 * 60_000;
+const RECOVERY_CHOICES = ['home', 'new_table', 'code', 'play_now'];
+// the latest campaign tags, on every server event, so any event can be broken down by source
+const touchProps = (sd) => { const l = (sd && sd.attr && sd.attr.last) || {}; return { utm_source: l.utm_source || null, utm_medium: l.utm_medium || null, utm_campaign: l.utm_campaign || null }; };
+// who invited this player (worked out by the server when they opened the link), for a week after
+function inviteProps(sd, code) {
+  const i = sd && sd.inviter;
+  if (!i || Date.now() - i.at > INVITE_KEEP_MS) return { invited: false, inviter: null };
+  return { invited: true, inviter: i.key, invite_code: i.code || null, invited_to_this_table: !!(code && i.code === code) };
+}
+// rounds played within 30 minutes of choosing a way on from a dead link
+const recoveryProps = (sd) => { const r = sd && sd.recovery; return r && Date.now() - r.at < RECOVERY_KEEP_MS ? { after_recovery: r.choice } : {}; };
+
 // one event for one player at a table, from wherever it happens (a round ending, a table closing)
 function trackPlayer(t, p, event, props) {
   if (!Analytics.enabled() || !p || p.bot || (p.account && (ADMINS.has(p.account) || TESTERS.has(p.account)))) return;
@@ -355,26 +380,41 @@ function trackPlayer(t, p, event, props) {
   Analytics.capture(p.account || Analytics.deviceId(p.token), event, {
     platform: sd.platform || null, installed: !!sd.installed, app_version: BUILD,
     table_code: t.code, table_players: t.players.size, is_host: t.s.host === p.id, play_now: !!t.botMode, computer_players: t.botMode ? [...t.players.values()].filter((x) => x.bot).length : 0,
-    new_player: sd.account && sd.account.since ? Date.now() - sd.account.since < NEW_PLAYER_MS : null, ...props,
+    new_player: sd.account && sd.account.since ? Date.now() - sd.account.since < NEW_PLAYER_MS : null, ...touchProps(sd), ...props,
   });
 }
+const sockData = (p) => { const sock = p && [...p.sockets].map((id) => io.sockets.sockets.get(id)).find(Boolean); return sock ? sock.data : {}; };
 // rounds start and end in several ways (deal, last card, last player standing), so watch the state instead
 function trackRounds(t) {
   if (!Analytics.enabled()) return;
   const s = t.s;
   if (s.status === 'playing' && t.anRound !== s.round) {
-    t.anRound = s.round; t.rs = { at: Date.now(), plays: 0, draws: 0, calls: 0, catches: 0, idle_skips: 0 };
+    const rs = t.rs = { at: Date.now(), plays: 0, draws: 0, calls: 0, catches: 0, idle_skips: 0, prior: {} };
+    t.anRound = s.round;
     const watchers = t.players.size - s.order.length;
-    for (const id of s.order) trackPlayer(t, t.players.get(id), 'round_started', { round: s.round, players: s.order.length, watchers });
+    for (const id of s.order) {
+      const p = t.players.get(id); if (!p || p.bot) continue;
+      if (p.account) Accounts.playedCount(p.account).then((n) => { rs.prior[id] = n; }).catch(() => {});
+      const sd = sockData(p);
+      trackPlayer(t, p, 'round_started', { round: s.round, players: s.order.length, watchers, ...inviteProps(sd, t.code), ...recoveryProps(sd) });
+    }
   }
   if (s.status === 'over' && t.anOver !== s.round) {
     t.anOver = s.round;
     const rs = t.rs || {};
-    for (const id of s.order) trackPlayer(t, t.players.get(id), 'round_finished', {
-      won: s.winner === id, round: s.round, players: s.order.length, seconds: rs.at ? Math.round((Date.now() - rs.at) / 1000) : null,
-      plays: rs.plays || 0, draws: rs.draws || 0, calls: rs.calls || 0, catches: rs.catches || 0, idle_skips: rs.idle_skips || 0, powers: rs.powers || 0,
-      used_power: !!(s.powers && s.powers[id] && s.powers[id].used.length),
-    });
+    for (const id of s.order) {
+      const p = t.players.get(id); if (!p || p.bot) continue;
+      const sd = sockData(p), inv = inviteProps(sd, t.code);
+      // first_round: no finished game on their account before this one (null when that couldn't be read in time)
+      const first = rs.prior && typeof rs.prior[id] === 'number' ? rs.prior[id] === 0 : null;
+      const seconds = rs.at ? Math.round((Date.now() - rs.at) / 1000) : null;
+      trackPlayer(t, p, 'round_finished', {
+        won: s.winner === id, round: s.round, players: s.order.length, seconds,
+        plays: rs.plays || 0, draws: rs.draws || 0, calls: rs.calls || 0, catches: rs.catches || 0, idle_skips: rs.idle_skips || 0, powers: rs.powers || 0,
+        used_power: !!(s.powers && s.powers[id] && s.powers[id].used.length), first_round: first, ...inv, ...recoveryProps(sd),
+      });
+      if (first && inv.invited) trackPlayer(t, p, 'invitee_first_round', { won: s.winner === id, seconds, ...inv });
+    }
   }
 }
 const roundStat = (t, k) => { if (t.rs) t.rs[k] = (t.rs[k] || 0) + 1; };
@@ -521,8 +561,8 @@ function removePlayer(t, id) {
     const sock = io.sockets.sockets.get(sid);
     if (sock) { sock.leave(t.code); sock.data.code = null; sock.data.pid = null; sock.emit('left', { code: t.code }); }
   }
-  if (t.botMode && !p.bot && !humans(t).length) { for (const b of t.players.values()) clearBotTimers(b); clearTimeout(t.fillTimer); trackPlayer(t, p, 'table_closed', { reason: 'empty', rounds: t.s.round || 0, players: 0, minutes_open: Math.round((Date.now() - (t.created || Date.now())) / 60000) }); tellObservers(t); dropHome(t); tables.delete(t.code); markDirty(t); return; }
-  if (t.players.size === 0) { trackPlayer(t, p, 'table_closed', { reason: 'empty', rounds: t.s.round || 0, players: 0, minutes_open: Math.round((Date.now() - (t.created || Date.now())) / 60000) }); tellObservers(t); dropHome(t); tables.delete(t.code); markDirty(t); return; }
+  if (t.botMode && !p.bot && !humans(t).length) { for (const b of t.players.values()) clearBotTimers(b); clearTimeout(t.fillTimer); trackPlayer(t, p, 'table_closed', { reason: 'empty', rounds: t.s.round || 0, players: 0, minutes_open: Math.round((Date.now() - (t.created || Date.now())) / 60000) }); tellObservers(t); noteClosed(t, 'empty', null, standingsOf(t, p)); dropHome(t); tables.delete(t.code); markDirty(t); return; }
+  if (t.players.size === 0) { trackPlayer(t, p, 'table_closed', { reason: 'empty', rounds: t.s.round || 0, players: 0, minutes_open: Math.round((Date.now() - (t.created || Date.now())) / 60000) }); tellObservers(t); noteClosed(t, 'empty', null, standingsOf(t, p)); dropHome(t); tables.delete(t.code); markDirty(t); return; }
   if (t.s.host === id) {
     // hand the table to the earliest player who is online, else the earliest player
     const order = seatedOrder(t);
@@ -814,7 +854,35 @@ io.on('connection', (socket) => {
     Analytics.capture(who, event, {
       platform: socket.data.platform, installed: !!socket.data.installed, app_version: BUILD,
       table_code: c ? c.t.code : null, table_players: c ? c.t.players.size : null, is_host: c ? c.isHost : false,
-      new_player: socket.data.account && socket.data.account.since ? Date.now() - socket.data.account.since < NEW_PLAYER_MS : null, ...props,
+      new_player: socket.data.account && socket.data.account.since ? Date.now() - socket.data.account.since < NEW_PLAYER_MS : null, ...touchProps(socket.data), ...props,
+    });
+  };
+
+  // where this page load came from (first and latest UTM tags), who invited it, and a recent recovery choice.
+  // The page sends `landing` only with its first hello, so a reconnect doesn't count as another visit.
+  // Who invited this device is never taken from the page: the server wrote it when the device opened an invitation.
+  const noteVisit = async ({ attr, landing, recovery }) => {
+    if (attr && typeof attr === 'object') socket.data.attr = { first: cleanAttr(attr.first), last: cleanAttr(attr.last) };
+    else socket.data.attr = socket.data.attr || { first: null, last: null };
+    const mine = socket.data.account && socket.data.account.key;
+    if (!socket.data.inviter) {
+      const inv = await Accounts.getInvite(socket.data.token).catch(() => null);
+      if (inv && inv.key !== mine) socket.data.inviter = { key: inv.key, code: inv.code || null, at: Number(inv.at) };
+    }
+    if (recovery && typeof recovery === 'object' && RECOVERY_CHOICES.includes(recovery.choice) && Number(recovery.at) > Date.now() - RECOVERY_KEEP_MS) {
+      socket.data.recovery = { choice: recovery.choice, at: Number(recovery.at) };
+    }
+    if (!landing || typeof landing !== 'object' || socket.data.landed) return;
+    socket.data.landed = true;
+    const here = cleanAttr(landing) || {}, first = socket.data.attr.first || {}, last = socket.data.attr.last || {};
+    const once = {}, now = {};
+    for (const k of UTM) { if (first[k]) once['first_' + k] = first[k]; if (last[k]) now['last_' + k] = last[k]; }
+    if (first.referrer) once.first_referrer = first.referrer;
+    track('landing_page_viewed', {
+      path_type: ['home', 'table', 'personal'].includes(landing.path) ? landing.path : 'other',
+      referrer_domain: here.referrer || null, is_reload: !!landing.reload, new_device: !!landing.newDevice,
+      ...Object.fromEntries(UTM.map((k) => ['landing_' + k, here[k] || null])),
+      $set_once: once, $set: now,
     });
   };
 
@@ -892,11 +960,12 @@ io.on('connection', (socket) => {
   };
 
   on('version', (_, ack) => ack({ ok: true, build: BUILD }));
-  on('hello', async ({ token, session, installed }, ack) => {
+  on('hello', async ({ token, session, installed, attr, landing, recovery }, ack) => {
     if (!validToken(token)) return ack({ ok: false, error: 'Bad token', build: BUILD });
     socket.data.token = token; socket.data.installed = !!installed;
     socket.data.account = session ? await Accounts.fromSession(session) : null;
     noteTester(socket.data.account);
+    await noteVisit({ attr, landing, recovery });
     if (socket.data.account) { Accounts.markActive(socket.data.account.key).catch(() => {}); Accounts.addDevice(token, socket.data.account.key).catch(() => {}); }
     ack({ ok: true, build: BUILD, account: socket.data.account ? { name: socket.data.account.name, key: socket.data.account.key, slug: Accounts.slugOf(socket.data.account.key), protect: socket.data.account.protect || 'pin', pending: socket.data.account.pending || null, admin: isAdmin(socket), tester: isTester(socket) } : null, emailOn: Accounts.emailOn(), sessionValid: !session || !!socket.data.account, last: lastFor(), analytics: Analytics.clientConfig(token) });
   });
@@ -1102,12 +1171,14 @@ io.on('connection', (socket) => {
   });
 
   // open a table from a link: sit back down if you have a seat, otherwise just look at it
-  on('open', async ({ code, via }, ack) => {
+  on('open', async ({ code, via, reload, before, by }, ack) => {
     code = String(code || '').toUpperCase();
     const t = validCode(code) ? await freshTable(code) : null;
     const seat = t ? findSeat(t) : null;
-    const closed = t ? null : closedInfo(code);
-    track('invite_opened', { via: ['link', 'code', 'invite_card', 'start_confirm', 'closed_page'].includes(via) ? via : 'link', table_exists: !!t, closed_reason: closed ? closed.reason : null, already_seated: !!seat, table_status: t ? t.s.status : null, table_code: code });
+    const closed = t ? null : await closedInfo(code);
+    const inviter = await inviterFor(t, by, !seat, code);
+    track('invite_opened', { via: ['link', 'code', 'invite_card', 'start_confirm', 'closed_page'].includes(via) ? via : 'link', table_exists: !!t, closed_reason: closed ? closed.reason : null, already_seated: !!seat, table_status: t ? t.s.status : null, table_code: code,
+      is_reload: !!reload, opened_before: !!before, inviter });
     if (!t) return ack({ ok: true, exists: false, code, closed });
     if (seat) {
       adoptSeat(t, seat);
@@ -1118,6 +1189,28 @@ io.on('connection', (socket) => {
     ack({ ok: true, exists: true, seated: false, info: peek(t) });
   });
 
+  // Who invited someone opening a link, from the server's own data only: the ?by= name counts only when that
+  // account is seated at this very table (so a forged name credits nobody); otherwise the table's host, or the
+  // owner of the personal link. A dead link credits nobody. Remembered for this connection and, keyed by this
+  // device, on the server for a week, so the join and their first round can say so.
+  const inviterFor = async (t, by, fresh, code, owner) => {
+    const mine = socket.data.account && socket.data.account.key;
+    let key = null;
+    if (t) {
+      const seated = new Set([...t.players.values()].filter((p) => !p.bot && p.account).map((p) => p.account));
+      const claimed = typeof by === 'string' ? by.trim().replace(/\s+/g, ' ').toLowerCase().slice(0, 30) : '';
+      const h = t.players.get(t.s.host);
+      key = claimed && seated.has(claimed) ? claimed : h && !h.bot && h.account ? h.account : null;
+    }
+    if (!key && owner) key = owner;
+    if (!key || key === mine || TESTERS.has(key)) return null;
+    if (fresh) {
+      socket.data.inviter = { key, code: code || null, at: Date.now() };
+      Accounts.setInvite(socket.data.token, socket.data.inviter).catch(() => {});
+    }
+    return key;
+  };
+
   // someone opened this table's link but hasn't sat down yet: the host sees "Ravi opened your link"
   const looking = (t) => {
     const now = Date.now();
@@ -1127,7 +1220,7 @@ io.on('connection', (socket) => {
   };
 
   // a personal link, saylastcard.com/t/<name>: that player's table if it's open, otherwise who they are
-  on('openHome', async ({ slug, via }, ack) => {
+  on('openHome', async ({ slug, via, reload, before, by }, ack) => {
     if (!socket.data.token) return ack({ ok: false, error: 'Not ready yet. Try again.' });
     const owner = await Accounts.findBySlug(slug).catch(() => null);
     if (!owner) { track('invite_opened', { via: 'home_link', table_exists: false, unknown_link: true }); return ack({ ok: true, exists: false, unknown: true }); }
@@ -1135,7 +1228,11 @@ io.on('connection', (socket) => {
     const code = homes.get(owner.key);
     const t = code ? await freshTable(code) : null;
     const host = { name: owner.name, slug: Accounts.slugOf(owner.key), online: socketsOf(owner.key).length > 0, mine };
-    track('invite_opened', { via: 'home_link', table_exists: !!t, already_seated: !!(t && findSeat(t)), own_link: mine, table_status: t ? t.s.status : null });
+    const seated = !!(t && findSeat(t));
+    // a personal link: a player at the owner's table who shared it, else the owner, invited you
+    const inviter = mine ? null : await inviterFor(t, by, !seated, t ? t.code : null, owner.key);
+    track('invite_opened', { via: 'home_link', table_exists: !!t, already_seated: seated, own_link: mine, table_status: t ? t.s.status : null, table_code: t ? t.code : null,
+      is_reload: !!reload, opened_before: !!before, inviter });
     if (!t) return ack({ ok: true, exists: false, host });
     const seat = findSeat(t);
     if (seat) { adoptSeat(t, seat); attach(socket, t, seat); return ack({ ok: true, exists: true, seated: true, code: t.code }); }
@@ -1181,11 +1278,38 @@ io.on('connection', (socket) => {
     ack({ ok: true });
   });
 
+  // A share button was used. Counted here rather than in the browser, so it's tied to the sharer and the table.
+  // invite_created: the first time this person shares this table (or, for a personal link, the first time on this visit).
+  on('shared', ({ method, from, link }, ack) => {
+    if (!socket.data.token || !['whatsapp', 'copy', 'qr', 'share_sheet'].includes(method)) return ack({ ok: false });
+    const now = Date.now();
+    socket.data.shares = (socket.data.shares || []).filter((x) => now - x < 60_000);
+    if (socket.data.shares.length >= 20) return ack({ ok: false });
+    socket.data.shares.push(now);
+    const c = ctx(), type = link === 'personal' ? 'personal' : 'table';
+    const props = { method, from: ['home', 'sheet', 'lobby', 'powers_nudge'].includes(from) ? from : 'other', link_type: type };
+    track('invite_shared', props);
+    const who = socket.data.account ? socket.data.account.key : socket.data.token;
+    let first = false;
+    if (type === 'table' && c) { c.t.sharedBy = c.t.sharedBy || new Set(); first = !c.t.sharedBy.has(who); c.t.sharedBy.add(who); }
+    else if (type === 'personal') { first = !socket.data.sharedPersonal; socket.data.sharedPersonal = true; }
+    if (first) track('invite_created', props);
+    ack({ ok: true });
+  });
+
+  // a dead link's page: which way on the person chose. Rounds in the next 30 minutes carry it (after_recovery).
+  on('recovery', ({ choice, code, reason }, ack) => {
+    if (!RECOVERY_CHOICES.includes(choice)) return ack({ ok: false });
+    socket.data.recovery = { choice, at: Date.now() };
+    track('invite_recovery_chosen', { choice, table_code: validCode(String(code || '').toUpperCase()) ? String(code).toUpperCase() : null, closed_reason: ['idle', 'ended', 'empty'].includes(reason) ? reason : null });
+    ack({ ok: true });
+  });
+
   // look at a table without sitting down (the join-by-code preview and the invite card on home)
   on('peek', async ({ code }, ack) => {
     code = String(code || '').toUpperCase();
     const t = validCode(code) ? await freshTable(code) : null;
-    if (!t) return ack({ ok: true, exists: false, code, closed: closedInfo(code) });
+    if (!t) return ack({ ok: true, exists: false, code, closed: await closedInfo(code) });
     ack({ ok: true, exists: true, seated: !!findSeat(t), info: peek(t) });
   });
 
@@ -1259,7 +1383,7 @@ io.on('connection', (socket) => {
     t.players.set(id, p);
     attach(socket, t, p);
     io.to(code).emit('presence', { code, type: 'joined', id, name: p.name, status: t.s.status });
-    track('table_joined', { via: joinVia, as: t.s.status === 'playing' ? 'watcher' : 'player', table_status: t.s.status });
+    track('table_joined', { via: joinVia, as: t.s.status === 'playing' ? 'watcher' : 'player', table_status: t.s.status, ...inviteProps(socket.data, code) });
     ack({ ok: true, code });
   });
 
@@ -1671,13 +1795,31 @@ function closeTable(t, reason, by) {
     }
   }
   tellObservers(t);
-  closedTables.set(t.code, { at: Date.now(), reason, by: by || null, rounds: msg.rounds, standings });
+  noteClosed(t, reason, by, standings);
   dropHome(t); tables.delete(t.code); markDirty(t);
 }
 
 // what an old link can say about a table that has closed
-function closedInfo(code) {
-  const x = closedTables.get(code); if (!x) return null;
+// who was at a table and how many rounds each won, best first (the last person out included)
+function standingsOf(t, extra) {
+  const wins = t.s.wins || {}, ps = [...t.players.values()];
+  if (extra && !ps.includes(extra)) ps.push(extra);
+  return ps.sort((a, b) => (wins[b.id] || 0) - (wins[a.id] || 0) || a.joined - b.joined).map((p) => ({ name: p.name, wins: wins[p.id] || 0 }));
+}
+// The note an old link shows. Kept in memory and in Redis for a day, so a deploy doesn't lose it.
+const CLOSED_KEY = (code) => 'lc:closed:' + code;
+function noteClosed(t, reason, by, standings) {
+  const x = { at: Date.now(), reason, by: by || null, rounds: t.s.round || 0, standings: standings || [] };
+  closedTables.set(t.code, x);
+  if (kv && kv.isReady) kv.set(CLOSED_KEY(t.code), JSON.stringify(x), { EX: Math.ceil(CLOSED_KEEP_MS / 1000) }).catch((e) => console.error('closed note', e.message));
+}
+async function closedInfo(code) {
+  let x = closedTables.get(code);
+  if (!x && kv && kv.isReady) {
+    try { const raw = await kv.get(CLOSED_KEY(code)); if (raw) { x = JSON.parse(raw); closedTables.set(code, x); } } catch (e) {}
+  }
+  if (!x || !x.at || Date.now() - x.at > CLOSED_KEEP_MS) return null;
+  x.standings = Array.isArray(x.standings) ? x.standings : [];
   const top = x.standings[0];
   return { ago: Date.now() - x.at, reason: x.reason, rounds: x.rounds, winner: top && top.wins ? top.name : null, players: x.standings.map((p) => p.name) };
 }

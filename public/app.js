@@ -18,6 +18,7 @@ const BOOT_AT = window.LC_BOOT || Date.now();
 const isWide = () => matchMedia('(min-width:1024px)').matches;
 
 /* ---------- identity ---------- */
+const HAD_TOKEN = /^[a-zA-Z0-9]{16,64}$/.test(load('lc-token') || ''); // a returning device (read before a new one is made)
 let token = load('lc-token');
 if (!/^[a-zA-Z0-9]{16,64}$/.test(token)) { token = Array.from(crypto.getRandomValues(new Uint8Array(16)), (b) => b.toString(16).padStart(2, '0')).join(''); store('lc-token', token); }
 let session = load('lc-session'), me = null, build = null, last = null, ready = false;
@@ -324,6 +325,54 @@ function emailTypo(v) { const m = /^([^@\s]+)@([^@\s]+)$/.exec(String(v || '').t
 const looksEmail = (v) => /^[^\s@]{1,64}@[^\s@]{1,190}\.[a-z]{2,}$/i.test(String(v || '').trim());
 // who brought this player: whoever shared the link (?by=) and the table's host, remembered for 14 days
 const REF_BY = (() => { try { return new URLSearchParams(location.search).get('by'); } catch (e) { return null; } })();
+/* ---------- attribution: where this visit came from ----------
+   The link's UTM tags and the referring site. The first visit on this device is kept once and never overwritten;
+   the latest tagged visit replaces the last one. Both go to the server with hello, which records them. */
+const UTM_KEYS = ['utm_source', 'utm_medium', 'utm_campaign', 'utm_content', 'utm_term'];
+const LANDING = (() => {
+  const out = {};
+  try { const q = new URLSearchParams(location.search); for (const k of UTM_KEYS) { const v = q.get(k); if (v) out[k] = v.slice(0, 60); } } catch (e) {}
+  try { const r = document.referrer ? new URL(document.referrer) : null; if (r && r.host !== location.host) out.referrer = r.host.slice(0, 60); } catch (e) {}
+  out.path = location.pathname.indexOf('/t/') === 0 ? 'personal' : /^#[A-Za-z]{4}$/.test(location.hash) ? 'table' : location.pathname === '/' ? 'home' : 'other';
+  return out;
+})();
+(() => {
+  const tagged = UTM_KEYS.some((k) => LANDING[k]), now = Date.now(), { path, ...touch } = LANDING;
+  if (!load('lc-attr-first')) store('lc-attr-first', JSON.stringify({ ...touch, at: now }));
+  if (tagged) store('lc-attr-last', JSON.stringify({ ...touch, at: now }));
+})();
+const jsonOf = (k) => { try { return JSON.parse(load(k) || 'null'); } catch (e) { return null; } };
+let landingSent = false;
+// what the server needs from this page load: sent with every hello, the landing itself only once
+function visitInfo() {
+  const nav = performance.getEntriesByType ? performance.getEntriesByType('navigation')[0] : null;
+  const landing = landingSent ? null : { ...LANDING, reload: !!(nav && nav.type === 'reload'), newDevice: !HAD_TOKEN };
+  landingSent = true;
+  return { attr: { first: jsonOf('lc-attr-first'), last: jsonOf('lc-attr-last') }, landing, recovery: jsonOf('lc-recovery') };
+}
+// a link to hand out, tagged with how it was shared and who shared it (the screen shows it without the tags)
+function tagLink(link, source) {
+  try {
+    const u = new URL(link);
+    if (me && !u.searchParams.get('by')) u.searchParams.set('by', me.name);
+    u.searchParams.set('utm_source', source); u.searchParams.set('utm_medium', 'invite');
+    u.searchParams.set('utm_campaign', u.pathname.indexOf('/t/') === 0 ? 'personal_link' : 'table_invite');
+    return u.toString();
+  } catch (e) { return link; }
+}
+const linkType = (link) => (/\/t\//.test(link) ? 'personal' : 'table');
+// a share button was used: the server counts it (invite_shared, and invite_created the first time)
+function shared(method, from, link) { try { socket.emit('shared', { method, from, link: linkType(link || '') }); } catch (e) {} }
+// opening a link: a reload of this page, or a link this phone has opened before, isn't a fresh invitation
+let firstOpen = true;
+function openMeta(id) {
+  let seen = jsonOf('lc-opened'); if (!Array.isArray(seen)) seen = [];
+  const before = seen.includes(id);
+  store('lc-opened', JSON.stringify([id, ...seen.filter((x) => x !== id)].slice(0, 30)));
+  const nav = performance.getEntriesByType ? performance.getEntriesByType('navigation')[0] : null;
+  const reload = firstOpen && !!(nav && nav.type === 'reload'); firstOpen = false;
+  return { reload, before, by: REF_BY ? REF_BY.slice(0, 30) : null };
+}
 function refInfo() { let x = null; try { x = JSON.parse(load('lc-ref') || 'null'); } catch (e) {} return x && Date.now() - (x.at || 0) < 14 * 864e5 ? { by: x.by || null, host: x.host || null } : null; }
 function noteRef(host) { if (me) return; const old = refInfo() || {}; store('lc-ref', JSON.stringify({ by: REF_BY || old.by || null, host: host || old.host || null, at: Date.now() })); }
 if (REF_BY) noteRef(null);
@@ -722,7 +771,7 @@ function trackOpened() {
   const q = new URLSearchParams(location.search);
   track('app_opened', { from: q.get('src') === 'push' ? 'push' : hashCode() ? 'link' : isStandalone() ? 'home_icon' : 'direct', installed: isStandalone(), signed_in: !!me });
   openedAt = Date.now();
-  if (q.get('src')) { try { history.replaceState(null, '', location.pathname + location.hash); } catch (e) {} }
+  if (q.get('src')) { q.delete('src'); const rest = q.toString(); try { history.replaceState(null, '', location.pathname + (rest ? '?' + rest : '') + location.hash); } catch (e) {} }
 }
 document.addEventListener('visibilitychange', () => { if (document.visibilityState === 'visible' && phStarted && Date.now() - openedAt > 30 * 60000) trackOpened(); });
 window.addEventListener('error', (e) => { track('client_error', { message: String((e && e.message) || 'error').slice(0, 120), screen: view }); });
@@ -731,7 +780,7 @@ window.addEventListener('error', (e) => { track('client_error', { message: Strin
 socket.on('connect', async () => {
   offSince = 0; setTimeout(() => { if (view === 'game' && G) { render(); awayNote(); } }, 900);
   everConnected = true; heard(); connPaint();
-  const r = await send('hello', { token, session, installed: isStandalone() }, true);
+  const r = await send('hello', { token, session, installed: isStandalone(), ...visitInfo() }, true);
   if (r.build) { if (!build) build = (window.LC_V && window.LC_V !== '__V__' ? window.LC_V : '') || r.build; noteServerBuild(r.build); } // an older saved copy of the app updates itself
   if (r.ok) { me = r.account || null; emailOn = !!r.emailOn; if (!r.sessionValid) { session = ''; store('lc-session', ''); } last = r.last || null; saveMe(); }
   if (r.ok) { connReady = true; readyWaiters.splice(0).forEach((f) => f()); }
@@ -948,7 +997,7 @@ document.addEventListener('visibilitychange', async () => {
 
 /* ---------- home ---------- */
 $('#acctBtn').onclick = () => { if (!me && view === 'home' && $('#homeAuthSlot #siName')) $('#siName').focus(); else openSignIn(); };
-async function refreshLast() { const r = await send('hello', { token, session, installed: isStandalone() }, true); if (r.ok) last = r.last || null; }
+async function refreshLast() { const r = await send('hello', { token, session, installed: isStandalone(), ...visitInfo() }, true); if (r.ok) last = r.last || null; }
 let homeTab = 'play';
 function paintTabs(tab) { $$('#tabbar a').forEach((a) => { if (a.dataset.tab === tab) a.setAttribute('aria-current', 'page'); else a.removeAttribute('aria-current'); }); }
 $('#tabbar').addEventListener('click', (e) => {
@@ -1081,7 +1130,7 @@ function paintNow() {
   }
   if (['play', 'game', 'invite'].includes(k)) {
     const open = !!(last && last.mine);
-    list.push(`<div class="hrow-wrap">${hrow('rowFriends', 'people', 'Play with friends', open ? 'Your table is open · waiting for friends' : `Same link every time · ${esc(location.host)}/t/${esc(me.slug || slugFor(me.name))}`, ' ')}<a class="wa-sq" id="rowWa" href="${waHref(shareText(me.name, myLink()))}" target="_blank" rel="noopener" aria-label="Send your link on WhatsApp">${HI.wa}</a></div>`);
+    list.push(`<div class="hrow-wrap">${hrow('rowFriends', 'people', 'Play with friends', open ? 'Your table is open · waiting for friends' : `Same link every time · ${esc(location.host)}/t/${esc(me.slug || slugFor(me.name))}`, ' ')}<a class="wa-sq" id="rowWa" href="${waHref(shareText(me.name, tagLink(myLink(), 'whatsapp')))}" target="_blank" rel="noopener" aria-label="Send your link on WhatsApp">${HI.wa}</a></div>`);
     if (k === 'play' && lastGroup && lastGroup.online) list.push(hrow('rowRematch', 'people', `Rematch ${esc(listNames(lastGroup.names.slice(0, 3)))}`, `${lastGroup.online} online now`));
     list.push(hrow('rowPractice', 'bot', 'Practice', 'Learn the cards, no one watching'));
   } else if (k === 'table') {
@@ -1122,7 +1171,7 @@ function paintNow() {
   });
   on('nowX', () => { clearInvite(); paintNow(); });
   on('rowFriends', (e) => createTable('home', e.currentTarget));
-  on('rowWa', () => { track('invite_shared', { method: 'whatsapp', from: 'home' }); createTable('whatsapp'); });
+  on('rowWa', () => { shared('whatsapp', 'home', myLink()); createTable('whatsapp'); });
   on('rowRematch', () => { const b = $('#rematchBtn'); if (b) b.click(); });
   on('rowPractice', () => openPracticeSetup());
   on('rowPlayNow', (e) => playNow('home', e.currentTarget));
@@ -1215,7 +1264,7 @@ function paintMyTable() {
   if (!me) return;
   const link = myLink(), open = !!(last && last.mine);
   $('#myLink').innerHTML = esc(location.host) + '/t/<b>' + esc(me.slug || slugFor(me.name)) + '</b> · same link every time';
-  $('#waBtn').href = waHref(shareText(me.name, link));
+  $('#waBtn').href = waHref(shareText(me.name, tagLink(link, 'whatsapp')));
   const st = $('#mtStatus'); st.classList.toggle('open', open); st.classList.toggle('wait', !connReady);
   st.lastElementChild.textContent = !connReady ? 'Connecting' : open ? (last.players && last.players.length ? `Open · ${last.players.length + 1} at the table` : 'Open · waiting for friends') : 'Not open yet';
   $('#newGameBox').classList.toggle('closed', !open);
@@ -1322,16 +1371,16 @@ function paintYou() {
 $('#inviteBtn').onclick = () => needSignIn(async () => { if (await createTable('invite')) openInviteSheet(); });
 $('#waBtn').onclick = (e) => {
   if (!me) { e.preventDefault(); needSignIn(() => {}); return; }
-  track('invite_shared', { method: 'whatsapp', from: 'home' }); createTable('whatsapp');
+  shared('whatsapp', 'home', myLink()); createTable('whatsapp');
 };
-$('#copyMine').onclick = () => needSignIn(() => { track('invite_shared', { method: 'copy', from: 'home' }); copyLink(myLink()); createTable('copy'); });
+$('#copyMine').onclick = () => needSignIn(() => { shared('copy', 'home', myLink()); copyLink(tagLink(myLink(), 'copy')); createTable('copy'); });
 
 // the invite sheet: WhatsApp, other apps, copy, QR, and people you've played with
 let matesCache = null;
 async function openInviteSheet() {
   if (!G) return;
   const link = inviteLink(), host = G.home ? G.home.name : nameOf(G.host), mineTable = G.home && me && G.home.slug === (me.slug || slugFor(me.name));
-  const text = shareText(host, link);
+  const text = shareText(host, tagLink(link, 'whatsapp'));
   const card = $('#isCard');
   card.innerHTML = `<span class="grab" aria-hidden="true"></span>
     <button class="iconbtn sheet-close" data-close="inviteSheet" aria-label="Close"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" aria-hidden="true"><path d="M6 6l12 12M18 6L6 18"/></svg></button>
@@ -1343,13 +1392,13 @@ async function openInviteSheet() {
       <button class="btn" id="isCopy" type="button"><svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="9" y="9" width="12" height="12" rx="2"/><path d="M5 15H4a1 1 0 0 1-1-1V4a1 1 0 0 1 1-1h10a1 1 0 0 1 1 1v1"/></svg>Copy link</button>
       <button class="btn" id="isQrBtn" type="button" aria-expanded="false"><svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="3" y="3" width="7" height="7"/><rect x="14" y="3" width="7" height="7"/><rect x="3" y="14" width="7" height="7"/><path d="M14 14h3v3M21 14v7h-7"/></svg>QR code</button>
     </div>
-    <div class="is-qr" id="isQr" hidden><img alt="QR code for ${esc(link)}" src="/qr.svg?u=${encodeURIComponent(link)}"><p class="note" style="margin:0">Friends in the room can point their camera here.</p></div>
+    <div class="is-qr" id="isQr" hidden><img alt="QR code for ${esc(link)}" src="/qr.svg?u=${encodeURIComponent(tagLink(link, 'qr'))}"><p class="note" style="margin:0">Friends in the room can point their camera here.</p></div>
     <div id="isMates"></div>`;
   closeSheets(); $('#inviteSheet').hidden = false;
-  $('#isWa').onclick = () => track('invite_shared', { method: 'whatsapp', from: 'sheet' });
-  $('#isShare').onclick = async () => { try { await navigator.share({ title: 'Last Card', text: `${host}’s Last Card table is open. Tap to sit down.`, url: link }); track('invite_shared', { method: 'share_sheet', from: 'sheet' }); } catch (e) {} };
-  $('#isCopy').onclick = () => { track('invite_shared', { method: 'copy', from: 'sheet' }); copyLink(link); };
-  $('#isQrBtn').onclick = () => { const q = $('#isQr'); q.hidden = !q.hidden; $('#isQrBtn').setAttribute('aria-expanded', String(!q.hidden)); if (!q.hidden) track('invite_shared', { method: 'qr', from: 'sheet' }); };
+  $('#isWa').onclick = () => shared('whatsapp', 'sheet', link);
+  $('#isShare').onclick = async () => { try { await navigator.share({ title: 'Last Card', text: `${host}’s Last Card table is open. Tap to sit down.`, url: tagLink(link, 'share') }); shared('share_sheet', 'sheet', link); } catch (e) {} };
+  $('#isCopy').onclick = () => { shared('copy', 'sheet', link); copyLink(tagLink(link, 'copy')); };
+  $('#isQrBtn').onclick = () => { const q = $('#isQr'); q.hidden = !q.hidden; $('#isQrBtn').setAttribute('aria-expanded', String(!q.hidden)); if (!q.hidden) shared('qr', 'sheet', link); };
   if (!me) return;
   if (load('lc-had-last') === '1') $('#isMates').innerHTML = `<p class="is-h">Played with recently</p><ul class="mates" aria-busy="true">${SK.rows(3, 52)}</ul>`;
   const r = await send('mates', {}, true);
@@ -1379,7 +1428,7 @@ let knockPoll = null;
 async function openHome(slug, via = 'link') {
   clearInterval(knockPoll); knockPoll = null;
   joinVia = via;
-  const r = await send('openHome', { slug, via }, true);
+  const r = await send('openHome', { slug, via, ...openMeta('t/' + String(slug).toLowerCase()) }, true);
   if (!r.ok) { showHome(); toast(r.error || 'Couldn’t open that link.'); return; }
   if (r.unknown) { showHome(); toast('That link doesn’t match a player. Check it with your friend.'); return; }
   if (r.exists && r.seated) { enterGame(r.code); return; }
@@ -1388,6 +1437,7 @@ async function openHome(slug, via = 'link') {
   showKnock(r.host);
 }
 function showKnock(host) {
+  keepSignInForm();
   show('invite'); history.replaceState(null, '', '/t/' + encodeURIComponent(host.slug));
   const body = $('#inviteBody');
   body.innerHTML = `<a class="logo" href="/" style="flex-grow:0">Last <span>Card</span></a>
@@ -1670,6 +1720,7 @@ const MISS_ICON = '<svg width="22" height="22" viewBox="0 0 24 24" fill="none" s
 function closedLine(c) {
   if (!c) return '';
   const mins = Math.max(1, Math.round(c.ago / 60000)), when = mins < 60 ? `${mins} min ago` : `${Math.round(mins / 60)} h ago`;
+  if (c.reason === 'empty') return `It closed ${when}, after everyone left.`;
   return c.reason === 'idle' ? `It closed ${when} after nobody played for 10 minutes.` : `The game ended ${when}${c.winner ? `, and ${c.winner} won` : ''}.`;
 }
 const JOIN_HINT = '<p class="note" style="margin:0">You join as soon as the 4th letter is in.</p>';
@@ -1741,13 +1792,17 @@ let inviteInfo = null;
 let joinVia = 'link';
 async function openTable(code, via = 'link') {
   joinVia = via;
-  const r = await send('open', { code, via }, true);
+  const r = await send('open', { code, via, ...openMeta(code) }, true);
   if (!r.ok) { showHome(); toast(r.error || 'Couldn’t open that table.'); return; }
   if (!r.exists) { showInvite({ code, missing: true, closed: r.closed }); return; }
   if (r.seated) { enterGame(code); return; }
   showInvite(r.info);
 }
+// The name form can sit inside an invitation; take it back before that page is redrawn, or it's lost with it
+// (then signing in from a second link in the same visit failed).
+function keepSignInForm() { const f = $('#siForm'); if (f && !$('#signin').contains(f)) $('#siTitle').after(f); }
 function showInvite(info) {
+  keepSignInForm();
   if (curCode && curCode !== info.code) { curCode = null; G = null; }
   inviteInfo = info; show('invite'); setHash(info.code);
   const body = $('#inviteBody');
@@ -1763,12 +1818,18 @@ function showInvite(info) {
       <div class="inv-foot">
         <button class="btn light block" id="invHome2" style="min-height:56px;font-size:17px">Go to home</button>
         <button class="btn block" id="invNew" style="min-height:54px">Open my table</button>
+        <button class="btn block" id="invPlay" style="min-height:54px">Play now with anyone online</button>
         <button class="linkbtn" id="invCode" style="align-self:center;color:var(--soft)">Type a code instead</button>
         <p class="note" style="text-align:center">Ask your friend for their personal link. It never expires.</p>
       </div>`;
-    $('#invHome').onclick = $('#invHome2').onclick = () => showHome();
-    $('#invNew').onclick = () => { showHome(); needSignIn(() => createTable('closed_page')); };
-    $('#invCode').onclick = () => { showHome(); $('#joinOpen').click(); };
+    // which way on people choose is counted on the server; their next rounds say so (after_recovery)
+    const chose = (choice) => { store('lc-recovery', JSON.stringify({ choice, at: Date.now() })); try { socket.emit('recovery', { choice, code: info.code, reason: c ? c.reason : null }); } catch (e) {} };
+    $('#invHome').onclick = $('#invHome2').onclick = () => { chose('home'); showHome(); };
+    // signed out, the name sheet opens over this page (going home first used to close it again)
+    const then = (fn) => (me ? (showHome(), fn()) : needSignIn(() => { showHome(); fn(); }));
+    $('#invNew').onclick = () => { chose('new_table'); then(() => createTable('closed_page')); };
+    $('#invPlay').onclick = () => { chose('play_now'); then(() => playNow('closed_page')); };
+    $('#invCode').onclick = () => { chose('code'); showHome(); $('#joinOpen').click(); };
     return;
   }
   const host = info.host || 'Someone';
@@ -2233,12 +2294,12 @@ function renderLobby() {
   const codeB = `<b class="lb-code">${esc(G.code)}</b>`;
   const rows = `<ul class="plist">${ps.map((p) => `<li>${av(p.id, '', true)}<span class="nm">${p.id === G.me ? 'You' : esc(p.name)}${p.lvl ? ' ' + badgeHTML(p.lvl) : ''}</span><span class="tag">${p.id === G.host ? 'Host' : p.online ? (p.signedIn ? 'Ready' : 'Not signed in') : 'Away'}</span></li>`).join('')}</ul>${arrivalsHTML()}`;
   const table = `<section aria-labelledby="plh" class="lb-sec"><p class="eyebrow" id="plh">At the table · ${ps.length}</p>${rows}</section>`;
-  const qrBox = `<div class="is-qr lb-qr" id="lbQr" hidden><img alt="QR code for your link" src="/qr.svg?u=${encodeURIComponent(link)}"><p class="note" style="margin:0">Friends in the room can point their camera here.</p></div>`;
+  const qrBox = `<div class="is-qr lb-qr" id="lbQr" hidden><img alt="QR code for your link" src="/qr.svg?u=${encodeURIComponent(tagLink(link, 'qr'))}"><p class="note" style="margin:0">Friends in the room can point their camera here.</p></div>`;
   let top;
   if (host && alone) {
     top = `<section class="card-box gold-box lb-send" aria-labelledby="invh">
         <h2 id="invh">Send your link</h2>
-        <a class="btn lb-wa" id="lbWa" href="${waHref(shareText(nameOf(G.host), link))}" target="_blank" rel="noopener">${WA_IC}Send on WhatsApp</a>
+        <a class="btn lb-wa" id="lbWa" href="${waHref(shareText(nameOf(G.host), tagLink(link, 'whatsapp')))}" target="_blank" rel="noopener">${WA_IC}Send on WhatsApp</a>
         <div class="lb-row2"><button class="btn lb-o" id="copyBtn">${COPY_IC}<span>Copy ${esc(short)}</span></button><button class="btn lb-o" id="qrBtn" aria-label="QR code" aria-expanded="false">${QR_IC}</button></div>
         ${qrBox}
         <div id="lbNudge"></div>
@@ -2247,7 +2308,7 @@ function renderLobby() {
   } else if (host) {
     top = `${table}<section class="card-box lb-more" aria-labelledby="invh">
         <div class="lb-head"><h2 id="invh">Invite more</h2><span class="note">Code ${codeB} · or share link</span></div>
-        <div class="lb-row3"><a class="btn lb-o" id="lbWa" href="${waHref(shareText(nameOf(G.host), link))}" target="_blank" rel="noopener">${WA_IC}WhatsApp</a><button class="btn lb-o" id="copyBtn">${COPY_IC}Copy link</button><button class="btn lb-o" id="qrBtn" aria-label="QR code" aria-expanded="false">${QR_IC}</button></div>
+        <div class="lb-row3"><a class="btn lb-o" id="lbWa" href="${waHref(shareText(nameOf(G.host), tagLink(link, 'whatsapp')))}" target="_blank" rel="noopener">${WA_IC}WhatsApp</a><button class="btn lb-o" id="copyBtn">${COPY_IC}Copy link</button><button class="btn lb-o" id="qrBtn" aria-label="QR code" aria-expanded="false">${QR_IC}</button></div>
         ${qrBox}
         <div id="lbNudge"></div>
       </section>`;
@@ -2268,9 +2329,9 @@ function renderLobby() {
         : `<button class="btn lb-o" id="shareBtn">${WA_IC}Invite more</button>`}
     </div>`;
   const sh = $('#shareBtn'); if (sh) sh.onclick = () => openInviteSheet();
-  const cb = $('#copyBtn'); if (cb) cb.onclick = () => { track('invite_shared', { method: 'copy', from: 'lobby' }); copyLink(link); };
-  const wa = $('#lbWa'); if (wa) wa.onclick = () => track('invite_shared', { method: 'whatsapp', from: 'lobby' });
-  const qb = $('#qrBtn'); if (qb) qb.onclick = () => { const q = $('#lbQr'); q.hidden = !q.hidden; qb.setAttribute('aria-expanded', String(!q.hidden)); };
+  const cb = $('#copyBtn'); if (cb) cb.onclick = () => { shared('copy', 'lobby', link); copyLink(tagLink(link, 'copy')); };
+  const wa = $('#lbWa'); if (wa) wa.onclick = () => shared('whatsapp', 'lobby', link);
+  const qb = $('#qrBtn'); if (qb) qb.onclick = () => { const q = $('#lbQr'); q.hidden = !q.hidden; qb.setAttribute('aria-expanded', String(!q.hidden)); if (!q.hidden) shared('qr', 'lobby', link); };
   const rb = $('#rulesBtn'); if (rb) rb.onclick = () => { closeSheets(); paintRules(); $('#rules').hidden = false; };
   if (host && me) loadRefs().then((f) => {
     const el = $('#lbNudge'); if (!el || !f || !f.email || !f.next) return;
@@ -2485,7 +2546,7 @@ function openKeep(from, preset, startStep) {
 
 function wireOver() {
   wireKeepCard('over');
-  const pn = $('#pwNudgeWa'); if (pn) pn.onclick = () => track('invite_shared', { method: 'whatsapp', from: 'powers_nudge' });
+  const pn = $('#pwNudgeWa'); if (pn) pn.onclick = () => shared('whatsapp', 'powers_nudge', inviteLink());
   if (rewardQueue.length) setTimeout(maybeShowReward, 1500);
   const ob = $('#overBoard'); if (ob) ob.onclick = () => showBoard('game');
   const oc = $('#overChat'); if (oc) oc.onclick = openChat;
@@ -3340,7 +3401,7 @@ function pwNudgeHTML() {
   if (pwNudgeKey !== k) { if (load('lc-pw-nudge') === today) return ''; store('lc-pw-nudge', today); pwNudgeKey = k; track('powers_nudge_shown', {}); }
   const pw = POWER_INFO[used[1][0]] || POWER_INFO.swap;
   return `<section class="pw-nudge"><div class="pn-top">${miniBack(pw.back, 32)}<span><b>${esc(nameOf(used[0]))} used ${pw.name} this round</b><span>Bring one friend and Swap is yours too.</span></span></div>
-    <a class="btn wa-btn block" id="pwNudgeWa" href="${waHref(shareText(nameOf(G.host), inviteLink()))}" target="_blank" rel="noopener">${WA_IC}Invite a friend</a></section>`;
+    <a class="btn wa-btn block" id="pwNudgeWa" href="${waHref(shareText(nameOf(G.host), tagLink(inviteLink(), 'whatsapp')))}" target="_blank" rel="noopener">${WA_IC}Invite a friend</a></section>`;
 }
 // joined between rounds: you're in, here's who's here, one button
 function newcomerHTML() {

@@ -625,6 +625,17 @@ async function attachRef(acct, newKey, ref, token) {
     return;
   }
 }
+// For analytics: how many games someone has finished.
+async function playedCount(key) { return key ? Math.round(await zscore(K.played(ALL), key)) : 0; }
+// Who invited a device: written by the server when that device opens an invitation, read back on its next visit,
+// so a first round days later is still credited. Kept a week, keyed by a hash of the device token; never sent to the page.
+const invKey = (token) => 'lc:inv:' + crypto.createHash('sha256').update('inv:' + token).digest('hex').slice(0, 24);
+const INVITE_TTL = 7 * 86400;
+async function setInvite(token, x) { if (token && x && x.key) await set(invKey(token), { key: x.key, code: x.code || null, at: x.at }, { ex: INVITE_TTL }); }
+async function getInvite(token) {
+  const x = token ? await get(invKey(token)) : null;
+  return x && typeof x.key === 'string' && Number(x.at) > Date.now() - INVITE_TTL * 1000 ? x : null;
+}
 /** A player finished a game: if someone brought them and it hasn't counted yet, count it now. */
 async function creditRef(key, { onlyIfPlayed } = {}) {
   const a = await get(K.acct(key));
@@ -759,4 +770,4 @@ async function close() { if (r) { try { await flushChat(); await r.quit(); } cat
 // tests: an account as older versions made it (PIN 1234), with any extra fields (pendingEmail, ref, …)
 async function _legacy(name, extra = {}) { const salt = 'testsalt'; await set(K.acct(keyOf(name)), { name, salt, hash: await hashPin('1234', salt), created: Date.now(), ...extra }); }
 
-module.exports = { _legacy, emailStart, emailVerify, setPinOnce, accountInfo, emailOn: () => Mailer.enabled(), slugOf, findBySlug, nameOfKey, noteMates, mates, isMate, init, login, checkName, fromSession, logout, recordResult, leaderboard, keyOf, persistent, close, savePush, pushSubs, dropPush, meta, setMeta, logChat, chatLog, allowPinReset, setNewPin, fbCreate, fbGet, fbList, fbUpdate, fbTodo, FB_STATUS, bumpStat, markActive, stats, newPlayers, signupStart, addDevice, creditRef, perksOf, setBack, myFriends, inviters, formOf, noteForm, testers, makeTester, dropTester, LEVELS, GAMES };
+module.exports = { _legacy, emailStart, emailVerify, setPinOnce, accountInfo, emailOn: () => Mailer.enabled(), slugOf, findBySlug, nameOfKey, noteMates, mates, isMate, init, login, checkName, fromSession, logout, recordResult, leaderboard, keyOf, persistent, close, savePush, pushSubs, dropPush, meta, setMeta, logChat, chatLog, allowPinReset, setNewPin, fbCreate, fbGet, fbList, fbUpdate, fbTodo, FB_STATUS, bumpStat, markActive, stats, newPlayers, signupStart, addDevice, creditRef, playedCount, setInvite, getInvite, perksOf, setBack, myFriends, inviters, formOf, noteForm, testers, makeTester, dropTester, LEVELS, GAMES };

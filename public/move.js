@@ -28,8 +28,9 @@
     const back = location.hash;
     let code = '';
     if (Object.keys(data).length) { const r = await post('/handoff', { data }); code = (r && r.code) || ''; }
-    const src = /src=push/.test(location.search) ? '?src=push' : '';
-    location.replace('https://' + cfg.to + '/' + src + (code ? '#handoff=' + code + (back ? '&back=' + encodeURIComponent(back) : '') : back));
+    // keep the link's own path (a personal /t/name link) and its query (UTM tags, ?by=, ?src=push)
+    const path = /^\/t\/[^/?#]{1,60}$/.test(location.pathname) ? location.pathname : '/';
+    location.replace('https://' + cfg.to + path + location.search + (code ? '#handoff=' + code + (back ? '&back=' + encodeURIComponent(back) : '') : back));
     return true;
   }
 
