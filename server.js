@@ -776,7 +776,9 @@ function botsAfterRound(t) {
 }
 
 // ---------- leaderboard ----------
-// A round counts when someone wins by playing their last card. Players who aren't signed in aren't counted.
+// Every finished round counts for the people in it: a game played, and a win for whoever played their last card.
+// When a computer player wins, the people still get the round they played (so Play now players show on Ranks),
+// with no win for anyone. Players who aren't signed in, and test accounts, aren't counted.
 function recordRound(t, game) {
   const s = t.s;
   Accounts.bumpStat('rounds').catch(() => {});
@@ -786,11 +788,10 @@ function recordRound(t, game) {
   if (keys.length > 1 && t.matesNoted !== lineup) { t.matesNoted = lineup; Accounts.noteMates(keys).catch(() => {}); }
   creditFriends(keys);
   for (const k of keys) Accounts.noteForm(k, k === winner).then((f) => forms.set(k, f)).catch(() => {});
-  const wp = t.players.get(s.winner);
-  if (wp && wp.bot) return; // a computer player won: the round isn't recorded
-  Accounts.recordResult(game, winner, s.order.map(acct), t.botMode ? 1 : 2)
+  const wp = t.players.get(s.winner), botWon = !!(wp && wp.bot);
+  Accounts.recordResult(game, botWon ? null : winner, s.order.map(acct), t.botMode ? 1 : 2)
     .then(async (ok) => {
-      if (!ok) return;
+      if (!ok || botWon) return; // the "+1 · #3 this week" chip is for a person's win only
       const rows = await Accounts.leaderboard('all', 1, 'week', winner);
       io.to(t.code).emit('recorded', { code: t.code, round: s.round, winner: s.winner, rank: rows.mine ? rows.mine.rank : null, week: true });
     })
