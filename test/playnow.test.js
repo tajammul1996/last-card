@@ -78,8 +78,11 @@ async function playOut(people, ms = 60000) {
   const names = lb.rows.map((x) => x.name);
   assert(!names.some((n) => Bots.NAME_SET.has(n)), 'computer players never in Ranks');
   if (won) assert(A.recorded.length === 1 && A.recorded[0].rank && names.includes('pn_amy'), 'my win counts, with my rank this week');
-  else assert(A.recorded.length === 0 && !names.includes('pn_amy'), 'a computer player won: nothing recorded');
-  console.log('  round 1:', won ? 'person won, recorded' : 'computer player won, not recorded');
+  else {
+    const mine = lb.rows.find((x) => x.name === 'pn_amy');
+    assert(A.recorded.length === 0 && mine && mine.wins === 0 && mine.played === 1, 'a computer player won: no win and no +1 chip, but the round I played puts me on Ranks: ' + JSON.stringify(mine));
+  }
+  console.log('  round 1:', won ? 'person won, recorded' : 'computer player won: my game counted, no win');
 
   // 3. next round: they tap in once I do; it deals itself
   await A.call('ready', { on: true });
