@@ -3,6 +3,7 @@
 process.env.PORT = 3992;
 process.env.RATE_LIMIT = 100000;
 process.env.EMAIL_TEST = '1';
+process.env.PLAY_FIRST = '0'; // this file checks email-first sign-up (play-first is in play-first.test.js)
 delete process.env.REDIS_URL; delete process.env.STORE_URL;
 const { server, ready } = require('../server.js');
 const Mailer = require('../mailer');

@@ -50,7 +50,14 @@ async function init(url) {
 // ---- tiny storage layer so the same code runs with or without Redis ----
 // Display names never change, so keep them in memory: the leaderboard then needs no per-player reads.
 const names = new Map(); // account key -> display name
-const noteName = (k, v) => { if (v && v.name && k.startsWith('lc:acct:')) names.set(k.slice(8), v.name); };
+// Names made with "play first" (just a username) stay off Ranks until they add an email.
+const unranked = new Set();
+const isGuest = (a) => !!(a && a.guest && !a.email && !a.hash && !a.tester);
+function noteName(k, v) {
+  if (!v || !v.name || !k.startsWith('lc:acct:')) return;
+  const key = k.slice(8); names.set(key, v.name);
+  if (isGuest(v) !== unranked.has(key)) { if (isGuest(v)) unranked.add(key); else unranked.delete(key); lbCache.clear(); }
+}
 async function get(k) {
   if (r) { const v = await r.get(k); const o = v ? JSON.parse(v) : null; noteName(k, o); return o; }
   const e = mem.kv.get(k); if (!e) return null;
@@ -81,6 +88,10 @@ async function expire(k, sec) { if (r) await r.expire(k, sec); }
 async function hset(k, field, v) {
   if (r) return r.hSet(k, field, String(v));
   const h = (await get(k)) || {}; h[field] = v; await set(k, h);
+}
+async function hdel(k, field) {
+  if (r) return r.hDel(k, field);
+  const h = await get(k); if (h && typeof h === 'object') { delete h[field]; await set(k, h); }
 }
 async function hgetall(k) {
   if (r) { const h = await r.hGetAll(k); const o = {}; for (const [a, b] of Object.entries(h)) o[a] = Number(b); return o; }
@@ -130,7 +141,7 @@ async function checkName(rawName) {
   const name = cleanName(rawName);
   if (!NAME_RE.test(name)) return { ok: true, valid: false, error: name.length < 3 ? NEW_NAME_ERR : NAME_ERR, fix: fixName(name) };
   const key = keyOf(name);
-  const acct = await get(K.acct(key));
+  const acct = await liveAcct(key);
   if (!acct && !NEW_NAME_RE.test(name)) return { ok: true, valid: false, error: /\s/.test(name) ? 'No spaces in usernames.' : NEW_NAME_ERR, fix: fixName(name) };
   if (!acct && (await get(holdKey(key)))) return { ok: true, valid: true, available: false, held: true, name, suggestions: await suggestNames(name) };
   if (!acct) return { ok: true, valid: true, available: true, name };
@@ -216,16 +227,21 @@ async function setNewPin(rawName, pin) {
  */
 async function newSession(key, acct, created) {
   const session = crypto.randomBytes(24).toString('hex');
-  await set(K.sess(session), key, { ex: SESSION_TTL });
+  await set(K.sess(session), acct.aid ? key + '#' + acct.aid : key, { ex: SESSION_TTL });
   return { ok: true, session, key, name: acct.name, created: !!created, since: acct.created || Date.now(), protect: protectOf(acct), pending: acct.pendingEmail ? maskEmail(acct.pendingEmail) : null, tester: !!acct.tester };
 }
-async function login(rawName, pin, mode) {
+async function login(rawName, pin, mode, { playFirst, ref, token } = {}) {
   const name = cleanName(rawName);
   if (mode === 'guest') { // a new username, no PIN: add an email later to keep it
     if (!NEW_NAME_RE.test(name)) return { ok: false, error: /\s/.test(name) ? 'No spaces in usernames.' : NEW_NAME_ERR, fix: fixName(name) };
     const key = keyOf(name);
-    const fresh = { name, created: Date.now() };
+    if (playFirst && (await get(holdKey(key)))) return { ok: false, taken: true, error: `@${name} was just picked by someone else.`, suggestions: await suggestNames(name) };
+    await liveAcct(key); // a play-first name left a week without a game is free again
+    // play first: just a username. It plays like any other, stays off Ranks and earns no rewards until it has an email,
+    // and is freed after a week without a game. aid ties this phone's session to this account and no later one.
+    const fresh = playFirst ? { name, created: Date.now(), guest: true, aid: crypto.randomBytes(6).toString('hex') } : { name, created: Date.now() };
     if (!(await set(K.acct(key), fresh, { nx: true }))) return { ok: false, taken: true, error: `@${name} is taken. Pick another.`, suggestions: await suggestNames(name) };
+    if (playFirst && ref) { await attachRef(fresh, key, ref, token); if (fresh.ref || fresh.refSkip) await set(K.acct(key), fresh); } // who brought them: counted once they add an email
     noteJoined(key, fresh.created);
     return newSession(key, fresh, true);
   }
@@ -260,6 +276,34 @@ async function login(rawName, pin, mode) {
     await del(K.fail(key));
   }
   return newSession(key, acct, created);
+}
+
+// ---------- play first: names without an email are held for a week after their last game ----------
+const GUEST_HOLD_MS = Number(process.env.GUEST_HOLD_MS) || 7 * 864e5; // GUEST_HOLD_MS: tests use seconds
+async function lastPlayed(key) { return r ? Number(await r.hGet(K.last, key)) || 0 : Number((await hgetall(K.last))[key]) || 0; }
+async function staleGuest(key, acct) {
+  if (!isGuest(acct)) return false;
+  return Date.now() - Math.max(Number(acct.created) || 0, Number(acct.seen) || 0, await lastPlayed(key)) > GUEST_HOLD_MS;
+}
+/** The account for a name, or null if there is none, or it was a play-first name left a week (then it's freed). */
+async function liveAcct(key) {
+  const acct = await get(K.acct(key));
+  if (!acct || !(await staleGuest(key, acct))) return acct;
+  await freeName(key, acct);
+  return null;
+}
+async function freeName(key, acct) {
+  await del(K.acct(key));
+  names.delete(key); unranked.delete(key); lbCache.clear();
+  const wk = Math.floor((Math.floor(Date.now() / 864e5) + 3) / 7);
+  for (const g of [ALL, ...Object.keys(GAMES)]) for (const w of [null, ...[0, 1, 2, 3, 4, 5, 6].map((i) => 'w' + (wk - i))]) { await zrem(K.wins(g, w), key); await zrem(K.played(g, w), key); }
+  await hdel(K.last, key); await zrem(K_BROUGHT, key); await zrem(JOINED, key);
+  if (acct && acct.ref) await zrem(K_REFS(acct.ref), key);
+}
+// a play-first name stays held while it's being used, even without finishing a game
+async function noteSeen(key) {
+  const a = await get(K.acct(key));
+  if (isGuest(a) && Date.now() - (Number(a.seen) || 0) > 864e5) { a.seen = Date.now(); await set(K.acct(key), a); }
 }
 
 // ---------- email: add one to keep your username, then sign in anywhere with a code ----------
@@ -315,7 +359,7 @@ async function signupStart({ name: rawName, email: rawEmail, ref }) {
   const name = cleanName(rawName);
   if (!NEW_NAME_RE.test(name)) return { ok: false, field: 'name', error: /\s/.test(name) ? 'No spaces in usernames.' : NEW_NAME_ERR, fix: fixName(name) };
   const key = keyOf(name);
-  if (await get(K.acct(key))) return { ok: false, field: 'name', taken: true, error: `@${name} is taken. Pick another.`, suggestions: await suggestNames(name) };
+  if (await liveAcct(key)) return { ok: false, field: 'name', taken: true, error: `@${name} is taken. Pick another.`, suggestions: await suggestNames(name) };
   const email = cleanEmail(rawEmail);
   if (!email) return { ok: false, field: 'email', error: 'That doesn’t look like an email address.' };
   const owner = await get(emailKey(email));
@@ -341,7 +385,7 @@ async function emailVerify({ id, code, key, token }) {
   }
   await del('lc:code:' + id);
   if (c.purpose === 'signup') {
-    if (await get(K.acct(c.key))) return { ok: false, error: `@${c.name} was just taken. Go back and pick another username.` };
+    if (await liveAcct(c.key)) return { ok: false, error: `@${c.name} was just taken. Go back and pick another username.` };
     if (await get(emailKey(c.email))) return { ok: false, error: 'That email is already on another username.' };
     const fresh = { name: c.name, created: Date.now(), email: c.email };
     await attachRef(fresh, c.key, c.ref, token);
@@ -377,9 +421,11 @@ async function accountInfo(key) {
 
 async function fromSession(token) {
   if (typeof token !== 'string' || !/^[a-f0-9]{48}$/.test(token)) return null;
-  const key = await get(K.sess(token));
-  if (!key) return null;
+  const v = await get(K.sess(token));
+  if (!v) return null;
+  const [key, aid] = String(v).split('#');
   const acct = await get(K.acct(key));
+  if (acct && aid && acct.aid !== aid) return null; // the name was freed and someone else has it now
   return acct ? { key, name: acct.name, since: acct.created || 0, protect: protectOf(acct), pending: acct.pendingEmail ? maskEmail(acct.pendingEmail) : null, tester: !!acct.tester } : null;
 }
 async function logout(token) { if (typeof token === 'string' && /^[a-f0-9]{48}$/.test(token)) await del(K.sess(token)); }
@@ -419,24 +465,32 @@ async function rankedRows(g, period) {
   if (hit && Date.now() - hit.at < LB_CACHE_MS) return hit.rows;
   const wk = period === 'week' ? weekId() : null;
   const [wins, played, last] = await Promise.all([zall(K.wins(g, wk), 500), zall(K.played(g, wk), 500), hgetall(K.last)]);
-  const keys = [...new Set([...played.keys(), ...wins.keys()])];
+  let keys = [...new Set([...played.keys(), ...wins.keys()])];
   const missing = keys.filter((k) => !names.has(k));
   if (missing.length && r) {
     const vals = await r.mGet(missing.map(K.acct));
-    vals.forEach((v, i) => { try { const a = v && JSON.parse(v); if (a && a.name) names.set(missing[i], a.name); } catch (e) {} });
+    vals.forEach((v, i) => { try { const a = v && JSON.parse(v); if (a && a.name) noteName(K.acct(missing[i]), a); } catch (e) {} });
   } else for (const k of missing) await get(K.acct(k));
+  keys = keys.filter((k) => !unranked.has(k));
   const rows = keys.map((k) => {
     const w = wins.get(k) || 0, p = Math.max(played.get(k) || 0, w);
     return { key: k, name: names.get(k) || k, wins: w, played: p, last: last[k] || null };
   });
-  rows.sort((a, b) => b.wins - a.wins || (b.wins / (b.played || 1)) - (a.wins / (a.played || 1)) || b.played - a.played || a.name.localeCompare(b.name));
+  rows.sort(byRank);
   rows.forEach((x, i) => { x.rank = i + 1; });
   lbCache.set(ck, { at: Date.now(), rows });
   return rows;
 }
+const byRank = (a, b) => b.wins - a.wins || (b.wins / (b.played || 1)) - (a.wins / (a.played || 1)) || b.played - a.played || a.name.localeCompare(b.name);
 async function leaderboard(game, limit = 50, period = 'all', mineKey = null) {
-  const rows = (await rankedRows(boardOf(game), period === 'week' ? 'week' : 'all')).map((x) => ({ ...x }));
-  const mine = mineKey ? rows.find((x) => x.key === mineKey) || null : null;
+  const g = boardOf(game), per = period === 'week' ? 'week' : 'all';
+  const rows = (await rankedRows(g, per)).map((x) => ({ ...x }));
+  let mine = mineKey ? rows.find((x) => x.key === mineKey) || null : null;
+  if (mineKey && !mine && unranked.has(mineKey)) { // a play-first name: where it would be with an email
+    const wk = per === 'week' ? weekId() : null, w = await zscore(K.wins(g, wk), mineKey);
+    const me = { key: mineKey, name: names.get(mineKey) || mineKey, wins: w, played: Math.max(await zscore(K.played(g, wk), mineKey), w) };
+    if (me.played) mine = { ...me, rank: rows.filter((x) => byRank(x, me) < 0).length + 1, unranked: true };
+  }
   const out = rows.slice(0, limit);
   out.mine = mine;
   return out;
@@ -515,6 +569,7 @@ async function markActive(acctKey) {
   if (activeSeen.has(k + acctKey)) return;
   if (activeSeen.size > 20000) activeSeen.clear();
   activeSeen.add(k + acctKey);
+  noteSeen(acctKey).catch(() => {});
   if (r) { await r.sAdd(k, acctKey); await r.expire(k, STAT_TTL); return; }
   const s = mem.kv.get(k) || new Set(); s.add(acctKey); mem.kv.set(k, s);
 }
@@ -770,4 +825,4 @@ async function close() { if (r) { try { await flushChat(); await r.quit(); } cat
 // tests: an account as older versions made it (PIN 1234), with any extra fields (pendingEmail, ref, …)
 async function _legacy(name, extra = {}) { const salt = 'testsalt'; await set(K.acct(keyOf(name)), { name, salt, hash: await hashPin('1234', salt), created: Date.now(), ...extra }); }
 
-module.exports = { _legacy, emailStart, emailVerify, setPinOnce, accountInfo, emailOn: () => Mailer.enabled(), slugOf, findBySlug, nameOfKey, noteMates, mates, isMate, init, login, checkName, fromSession, logout, recordResult, leaderboard, keyOf, persistent, close, savePush, pushSubs, dropPush, meta, setMeta, logChat, chatLog, allowPinReset, setNewPin, fbCreate, fbGet, fbList, fbUpdate, fbTodo, FB_STATUS, bumpStat, markActive, stats, newPlayers, signupStart, addDevice, creditRef, playedCount, setInvite, getInvite, perksOf, setBack, myFriends, inviters, formOf, noteForm, testers, makeTester, dropTester, LEVELS, GAMES };
+module.exports = { isUnranked: (key) => unranked.has(key), liveAcct, GUEST_HOLD_MS, _legacy, emailStart, emailVerify, setPinOnce, accountInfo, emailOn: () => Mailer.enabled(), slugOf, findBySlug, nameOfKey, noteMates, mates, isMate, init, login, checkName, fromSession, logout, recordResult, leaderboard, keyOf, persistent, close, savePush, pushSubs, dropPush, meta, setMeta, logChat, chatLog, allowPinReset, setNewPin, fbCreate, fbGet, fbList, fbUpdate, fbTodo, FB_STATUS, bumpStat, markActive, stats, newPlayers, signupStart, addDevice, creditRef, playedCount, setInvite, getInvite, perksOf, setBack, myFriends, inviters, formOf, noteForm, testers, makeTester, dropTester, LEVELS, GAMES };
