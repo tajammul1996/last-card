@@ -28,7 +28,7 @@ function pick(n, taken, avoid) {
 /** Skill 0..1 from the win rates of the people at the table (their last 10 games). */
 function skillFor(forms) {
   const rates = forms.filter((f) => f && f.length >= 3).map((f) => [...f].filter((x) => x === 'W').length / f.length);
-  if (!rates.length) return 0.45; // brand new: in the middle
+  if (!rates.length) return 0.2; // brand new (fewer than 3 games): gentle, so a first game is about an even share (simulated: 24% vs 17% at 0.45)
   const r = rates.reduce((a, b) => a + b, 0) / rates.length;
   return r > 0.6 ? 0.85 : r < 0.3 ? 0.2 : 0.5;
 }

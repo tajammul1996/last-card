@@ -1380,14 +1380,14 @@ $('#copyMine').onclick = () => needSignIn(() => { shared('copy', 'home', myLink(
 
 // the invite sheet: WhatsApp, other apps, copy, QR, and people you've played with
 let matesCache = null;
-async function openInviteSheet() {
+async function openInviteSheet(from = 'sheet') {
   if (!G) return;
-  const link = inviteLink(), host = G.home ? G.home.name : nameOf(G.host), mineTable = G.home && me && G.home.slug === (me.slug || slugFor(me.name));
+  const link = inviteLink(), host = G.home ? G.home.name : G.pn && me ? me.name : nameOf(G.host), mineTable = G.home && me && G.home.slug === (me.slug || slugFor(me.name));
   const text = shareText(host, tagLink(link, 'whatsapp'));
   const card = $('#isCard');
   card.innerHTML = `<span class="grab" aria-hidden="true"></span>
     <button class="iconbtn sheet-close" data-close="inviteSheet" aria-label="Close"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" aria-hidden="true"><path d="M6 6l12 12M18 6L6 18"/></svg></button>
-    <h2 id="isT">${mineTable ? 'Invite to your table' : `Invite to ${esc(host)}’s table`}</h2>
+    <h2 id="isT">${G.pn ? 'Bring a friend to this game' : mineTable ? 'Invite to your table' : `Invite to ${esc(host)}’s table`}</h2>${G.pn ? '<p class="note" style="margin:-4px 0 0">They take a seat from a player online when the round ends.</p>' : ''}
     <div class="is-msg">${esc(host)}’s Last Card table is open. Tap to sit down: <b>${esc(link.replace(/^https?:\/\//, ''))}</b></div>
     <a class="btn wa block" id="isWa" href="${esc(waHref(text))}" target="_blank" rel="noopener"><svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M21 12a8.5 8.5 0 0 1-12.6 7.4L3 21l1.6-5.2A8.5 8.5 0 1 1 21 12z"/></svg>Send on WhatsApp</a>
     <div class="is-grid">
@@ -1398,10 +1398,10 @@ async function openInviteSheet() {
     <div class="is-qr" id="isQr" hidden><img alt="QR code for ${esc(link)}" src="/qr.svg?u=${encodeURIComponent(tagLink(link, 'qr'))}"><p class="note" style="margin:0">Friends in the room can point their camera here.</p></div>
     <div id="isMates"></div>`;
   closeSheets(); $('#inviteSheet').hidden = false;
-  $('#isWa').onclick = () => shared('whatsapp', 'sheet', link);
-  $('#isShare').onclick = async () => { try { await navigator.share({ title: 'Last Card', text: `${host}’s Last Card table is open. Tap to sit down.`, url: tagLink(link, 'share') }); shared('share_sheet', 'sheet', link); } catch (e) {} };
-  $('#isCopy').onclick = () => { shared('copy', 'sheet', link); copyLink(tagLink(link, 'copy')); };
-  $('#isQrBtn').onclick = () => { const q = $('#isQr'); q.hidden = !q.hidden; $('#isQrBtn').setAttribute('aria-expanded', String(!q.hidden)); if (!q.hidden) shared('qr', 'sheet', link); };
+  $('#isWa').onclick = () => shared('whatsapp', from, link);
+  $('#isShare').onclick = async () => { try { await navigator.share({ title: 'Last Card', text: `${host}’s Last Card table is open. Tap to sit down.`, url: tagLink(link, 'share') }); shared('share_sheet', from, link); } catch (e) {} };
+  $('#isCopy').onclick = () => { shared('copy', from, link); copyLink(tagLink(link, 'copy')); };
+  $('#isQrBtn').onclick = () => { const q = $('#isQr'); q.hidden = !q.hidden; $('#isQrBtn').setAttribute('aria-expanded', String(!q.hidden)); if (!q.hidden) shared('qr', from, link); };
   if (!me) return;
   if (load('lc-had-last') === '1') $('#isMates').innerHTML = `<p class="is-h">Played with recently</p><ul class="mates" aria-busy="true">${SK.rows(3, 52)}</ul>`;
   const r = await send('mates', {}, true);
@@ -2266,6 +2266,7 @@ function renderFinding() {
     const seen = renderFinding.seen || (renderFinding.seen = new Set());
     const slots = Array.from({ length: want }, (_, i) => {
       const p = others[i];
+      if (!p && G.quick.hold && !G.quick.startAt && i === want - 1) return `<div class="pn-slot s${i} held"><span class="emp"><svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="9" cy="8" r="3.5"/><path d="M2.5 20a6.5 6.5 0 0 1 13 0M19 8v6M16 11h6"/></svg></span><span class="nm">Your friend</span></div>`;
       if (!p) return `<div class="pn-slot s${i}"><span class="emp"><span class="think" aria-hidden="true"><i></i><i></i><i></i></span></span><span class="nm">Looking…</span></div>`;
       const fresh = !seen.has(p.id); seen.add(p.id);
       return `<div class="pn-slot s${i} ${fresh ? 'new' : ''}">${av(p.id, '')}<span class="nm">${esc(p.name)}</span><span class="jn">joined</span></div>`;
@@ -2273,9 +2274,11 @@ function renderFinding() {
     $('#gMain').innerHTML = `<div class="pn-find">
         <div class="pn-radar" aria-hidden="true"><span class="rg r1"></span><span class="rg r2"></span><span class="rg r3"></span><span class="pn-me">${av(G.me, '')}</span>${slots}</div>
         <div><h2>Finding players</h2><p class="note" style="margin:6px 0 0" id="pnCount" role="status">${Math.min(others.length, want)} of ${want} found · ${pnElapsed()}</p></div>
-        <p class="note pn-tip">Tip: ${PN_TIPS[(G.code.charCodeAt(0) + G.code.charCodeAt(3)) % PN_TIPS.length]}</p>
+        ${G.pn && me ? holdHTML() : `<p class="note pn-tip">Tip: ${PN_TIPS[(G.code.charCodeAt(0) + G.code.charCodeAt(3)) % PN_TIPS.length]}</p>`}
       </div>
       <div class="dealbar">${G.pn ? '<button class="btn block" id="pnCancel">Cancel</button>' : '<p class="note lb-rules">Friends who arrive later take a seat next round.</p>'}</div>`;
+    const ps = $('#pnSend'); if (ps) ps.onclick = () => { shared('whatsapp', 'seat_waiting', inviteLink()); send('holdSeat', {}); };
+    const pst = $('#pnStart'); if (pst) pst.onclick = () => send('startNow', {});
     const cb = $('#pnCancel'); if (cb) cb.onclick = () => { track('play_now_cancelled', { seconds: Math.round((Date.now() + clockSkew - G.quick.at) / 1000), found: others.length }); clearInterval(pnTick); curCode = null; G = null; last = null; send('leave', {}, true); showHome(); };
   }
   clearInterval(pnTick);
@@ -2284,7 +2287,16 @@ function renderFinding() {
     const n = $('#pnNum'), c = $('#pnCount');
     if (n) n.textContent = Math.max(1, Math.ceil((G.quick.startAt - (Date.now() + clockSkew)) / 1000));
     if (c) c.textContent = `${Math.min(G.players.length - 1, want)} of ${want} found · ${pnElapsed()}`;
+    const h = $('#pnHoldLeft'); if (h) h.textContent = holdLeft();
   }, 500);
+}
+// Play now, finding players: send this table to a friend; we hold a seat for them for a little while
+const holdLeft = () => { const ms = Math.max(0, G.quick.hold - (Date.now() + clockSkew)); return `0:${String(Math.ceil(ms / 1000)).padStart(2, '0')} left · they take it when they tap your link`; };
+function holdHTML() {
+  if (G.quick.startAt) return '';
+  if (G.quick.hold) return `<section class="seat-ask"><span class="t"><b>Holding a seat for your friend</b><span id="pnHoldLeft">${holdLeft()}</span></span><button class="btn sm" id="pnStart" type="button">Start now</button></section>`;
+  return `<section class="seat-ask"><span class="t"><b>Got a friend free?</b><span>Send this table. We’ll hold a seat for 30 seconds.</span></span>
+    <a class="btn sm wa-btn" id="pnSend" href="${waHref(shareText(me.name, tagLink(inviteLink(), 'whatsapp')))}" target="_blank" rel="noopener" aria-label="Send this table on WhatsApp">${WA_IC}Send</a></section>`;
 }
 let lobbySince = { code: null, at: 0 }, fillTimer = null;
 function renderLobby() {
@@ -2588,6 +2600,11 @@ function wireWatchPanel() {
 }
 function renderWatchers() {
   const w = watchers(), b = $('#watchBtn');
+  // at a Play now table, people who arrive mid-round are friends someone sent the table to: say so, once each
+  const arrived = G && G.pn && G.order.includes(G.me) ? w.filter((p) => p.id !== G.me) : [];
+  renderWatchers.told = renderWatchers.told || new Set();
+  for (const p of arrived) if (!renderWatchers.told.has(G.code + p.id)) { renderWatchers.told.add(G.code + p.id); toast(`${p.name} is here · they take a seat when this round ends`, 'chatmsg'); }
+  const gi = $('#gInvite'); if (gi) gi.hidden = !(G && G.pn && !G.practice && me && G.status !== 'lobby' && G.players.some((p) => p.id === G.me));
   b.hidden = !w.length;
   $('#watchN').textContent = w.length;
   b.setAttribute('aria-label', `${w.length} watching`);
@@ -2595,6 +2612,7 @@ function renderWatchers() {
   if (!w.length) { pop.hidden = true; return; }
   pop.innerHTML = `<h3>Watching · dealt in next round</h3>${w.map((p) => `<span class="w">${avatarFor(p.name.toLowerCase(), p.name, { size: 'sm' })}${esc(p.name)}${p.id === G.me ? ' (you)' : ''}</span>`).join('')}`;
 }
+$('#gInvite').onclick = () => openInviteSheet('seat_game');
 $('#watchBtn').onclick = (e) => { e.stopPropagation(); const p = $('#watchPop'); p.hidden = !p.hidden; $('#watchBtn').setAttribute('aria-expanded', String(!p.hidden)); };
 document.addEventListener('click', (e) => { if (!e.target.closest('#watchPop,#watchBtn')) $('#watchPop').hidden = true; });
 
