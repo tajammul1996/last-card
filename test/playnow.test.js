@@ -49,7 +49,7 @@ async function playOut(people, ms = 60000) {
   assert(m0.type === 'play' && m0.i === 0, 'plays a matching card and keeps the Wild: ' + JSON.stringify(m0));
   const ds = Array.from({ length: 200 }, () => Bots.delay(s0, 'a', { style: 'steady' }, m0));
   assert(Math.min(...ds) >= 800 && Math.max(...ds) <= 12000 && new Set(ds).size > 150, 'varied human pace');
-  assert(Bots.skillFor(['WWWWWWWWLW']) > 0.7 && Bots.skillFor(['LLLLLLLLWL']) < 0.35 && Bots.skillFor([]) === 0.45, 'skill follows form');
+  assert(Bots.skillFor(['WWWWWWWWLW']) > 0.7 && Bots.skillFor(['LLLLLLLLWL']) < 0.35 && Bots.skillFor([]) === 0.2 && Bots.skillFor(['WL']) === 0.2, 'skill follows form; new players (under 3 games) get the gentle level');
   assert(new Set(Bots.pick(3, new Set(), null).map((b) => b.name)).size === 3, 'three different players');
 
   const boss = phone(), A = phone(), B = phone(), C = phone(), D = phone();

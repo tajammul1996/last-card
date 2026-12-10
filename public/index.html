@@ -173,6 +173,9 @@ h1,h2,h3{font-family:var(--display);font-weight:800;margin:0;text-wrap:balance}
 .seat-ask{display:flex;align-items:center;gap:12px;padding:10px 10px 10px 14px;border-radius:14px;background:rgba(37,211,102,.08);border:1px solid rgba(37,211,102,.45)}
 .seat-ask .t{flex:1;min-width:0;display:flex;flex-direction:column;gap:2px}.seat-ask b{font-size:0.9375rem}.seat-ask .t span{font-size:0.8125rem;color:var(--soft);line-height:1.35}
 .seat-ask .btn{flex:none;min-height:44px;gap:6px;text-decoration:none;padding:0 14px}
+.tbar .invbtn{color:#7fe3a6;border-color:rgba(37,211,102,.5)}
+.pn-slot.held .emp{border-color:#25d366;color:#25d366;border-style:dashed;background:rgba(37,211,102,.1)}.pn-slot.held .nm{color:#7fe3a6}
+.pn-find .seat-ask{width:100%;max-width:420px;text-align:left}
 .pf-note{margin:4px 0 0;font-size:0.875rem;color:var(--soft);line-height:1.4}
 .fan3{position:relative;height:120px}
 .fan3 .card{position:absolute;box-shadow:0 10px 22px rgba(0,0,0,.4)}
@@ -1705,6 +1708,7 @@ html:not(.booted) #home,html:not(.booted) #tabbar{display:none}
     <button class="ttl" id="gTtl" type="button"><b id="gCode">----</b><span id="gSub"></span></button>
     <span class="adm-tag" id="gAdmTag" hidden><svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M17.9 17.9A10 10 0 0 1 12 19c-6.4 0-10-7-10-7a18 18 0 0 1 4.1-5M9.9 5.2A9 9 0 0 1 12 5c6.4 0 10 7 10 7a18 18 0 0 1-2.2 3.2M2 2l20 20"/></svg>Hidden</span>
     <button class="watchbtn" id="watchBtn" aria-expanded="false" hidden><svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M2 12s3.6-7 10-7 10 7 10 7-3.6 7-10 7S2 12 2 12z"/><circle cx="12" cy="12" r="3"/></svg><span id="watchN">0</span></button>
+    <button class="iconbtn invbtn" id="gInvite" aria-label="Bring a friend to this game" hidden><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="9" cy="8" r="3.5"/><path d="M2.5 20a6.5 6.5 0 0 1 13 0M19 8v6M16 11h6"/></svg></button>
     <button class="iconbtn" id="reactBtn" aria-label="Send a reaction" aria-expanded="false"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="12" cy="12" r="9"/><path d="M8.5 14.5s1.3 2 3.5 2 3.5-2 3.5-2M9 9.5h.01M15 9.5h.01"/></svg></button>
     <button class="iconbtn" id="chatBtn" aria-label="Open chat"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M21 12a8 8 0 0 1-11.6 7.1L4 20.5l1.4-4.9A8 8 0 1 1 21 12z"/></svg><span class="badge" id="chatBadge" hidden>0</span></button>
   </header>

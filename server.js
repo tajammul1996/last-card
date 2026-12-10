@@ -336,7 +336,7 @@ function viewFor(t, pid) {
     winner: s.winner || null, wins: s.wins || {}, log: (s.log || []).slice(-6), now: Date.now(),
     ready: s.status === 'over' && t.ready ? [...t.ready].filter((id) => t.players.has(id)) : [], dealAt: s.status === 'over' ? t.dealAt || 0 : 0,
     home: t.home ? { slug: Accounts.slugOf(t.home), name: t.homeName || '' } : null, deckBack: (hostPerk && hostPerk.back) || 'classic',
-    pn: !!t.pn, quick: s.status === 'lobby' && t.quick ? { at: t.quick.at, fillBy: t.quick.fillBy, startAt: t.quick.startAt || 0, seats: QUICK_SEATS } : null,
+    pn: !!t.pn, quick: s.status === 'lobby' && t.quick ? { at: t.quick.at, fillBy: t.quick.fillBy, startAt: t.quick.startAt || 0, seats: QUICK_SEATS, hold: t.quick.hold || 0 } : null,
     requests: pid === s.host && t.requests ? [...t.requests.entries()].map(([key, r]) => ({ key, name: r.name })) : [],
   };
 }
@@ -621,6 +621,8 @@ function guestNoted(token, ip) {
 }
 const QUICK_WAIT_MS = Number(process.env.QUICK_WAIT_MS || 15_000);
 const QUICK_COUNT_MS = Number(process.env.QUICK_COUNT_MS || 3_000);
+// "Send this table" while we look for players holds one seat for a friend, up to QUICK_HOLD_MS more, with a Start now button.
+const QUICK_HOLD_MS = Number(process.env.QUICK_HOLD_MS || 30_000);
 const BOT_SPEED = Number(process.env.BOT_SPEED || 1); // tests run them faster
 const forms = new Map(); // account -> last 10 results, 'WLLW…'
 function loadForm(key) { if (key && !forms.has(key)) { forms.set(key, ''); Accounts.formOf(key).then((f) => forms.set(key, f)).catch(() => {}); } }
@@ -648,7 +650,7 @@ function planFill(t, windowMs) {
   (t.fillTimers || []).forEach(clearTimeout); t.fillTimers = [];
   for (const [a, b] of [[0.18, 0.35], [0.45, 0.65], [0.75, 0.92]]) {
     t.fillTimers.push(setTimeout(() => {
-      if (tables.get(t.code) !== t || t.s.status !== 'lobby' || !t.quick || t.quick.startAt || t.players.size >= QUICK_SEATS) return;
+      if (tables.get(t.code) !== t || t.s.status !== 'lobby' || !t.quick || t.quick.startAt || t.players.size >= QUICK_SEATS - (t.quick.hold ? 1 : 0)) return;
       if (addBot(t)) broadcast(t);
     }, Bots.rnd(a, b) * windowMs));
   }
@@ -664,16 +666,30 @@ function quickFill(t) {
   clearTimeout(t.fillTimer);
   t.fillTimer = setTimeout(() => startQuick(t), QUICK_COUNT_MS);
 }
+// a person tapped Send while we look for players: keep a seat for their friend a little longer
+function holdSeat(t, by) {
+  if (!t.quick || t.quick.startAt || t.quick.hold || t.s.status !== 'lobby') return false;
+  t.quick.hold = Date.now() + QUICK_HOLD_MS; t.quick.fillBy = t.quick.hold; t.heldSeat = { by, at: Date.now(), came: false };
+  // the friend's seat stays empty: at most one computer player too many leaves
+  const bots = [...t.players.values()].filter((p) => p.bot);
+  if (t.players.size >= QUICK_SEATS && bots.length) dropBot(t, bots[bots.length - 1]);
+  clearTimeout(t.fillTimer);
+  t.fillTimer = setTimeout(() => quickFill(t), QUICK_HOLD_MS);
+  broadcast(t);
+  return true;
+}
 function startQuick(t) {
   t.fillTimer = null;
   if (tables.get(t.code) !== t || t.s.status !== 'lobby') return;
+  if (t.botMode) settleBots(t);
   const seated = seatedOrder(t); if (seated.length < 2) return;
   const waited = t.quick ? Date.now() - t.quick.at : 0;
   t.quick = null;
   if (act(t, (s) => { if (s.status === 'playing') return false; E.dealRound(s, seated, powersFor(t, seated)); s.turnAt += DEAL_MS; })) {
     Accounts.bumpStat('deals').catch(() => {});
     const people = humans(t);
-    for (const p of people) trackPlayer(t, p, 'play_now_started', { seconds_waited: Math.round(waited / 1000), people: people.length, computer_players: seated.length - people.length, own_table: !t.pn });
+    const held = t.heldSeat || null; t.heldSeat = null;
+    for (const p of people) trackPlayer(t, p, 'play_now_started', { seconds_waited: Math.round(waited / 1000), people: people.length, computer_players: seated.length - people.length, own_table: !t.pn, held_seat: !!held, friend_came: !!(held && held.came) });
     if (t.s.round === 1) alertAdmins('start', t).catch(() => {});
   }
 }
@@ -1309,7 +1325,7 @@ io.on('connection', (socket) => {
     if (socket.data.shares.length >= 20) return ack({ ok: false });
     socket.data.shares.push(now);
     const c = ctx(), type = link === 'personal' ? 'personal' : 'table';
-    const props = { method, from: ['home', 'sheet', 'lobby', 'powers_nudge', 'seat_round_over'].includes(from) ? from : 'other', link_type: type };
+    const props = { method, from: ['home', 'sheet', 'lobby', 'powers_nudge', 'seat_round_over', 'seat_waiting', 'seat_game'].includes(from) ? from : 'other', link_type: type };
     track('invite_shared', props);
     const who = socket.data.account ? socket.data.account.key : socket.data.token;
     let first = false;
@@ -1406,6 +1422,7 @@ io.on('connection', (socket) => {
     attach(socket, t, p);
     io.to(code).emit('presence', { code, type: 'joined', id, name: p.name, status: t.s.status });
     track('table_joined', { via: joinVia, as: t.s.status === 'playing' ? 'watcher' : 'player', table_status: t.s.status, ...inviteProps(socket.data, code) });
+    if (t.pn && t.quick && t.quick.hold && !t.quick.startAt && t.s.status === 'lobby') { if (t.heldSeat) t.heldSeat.came = true; setTimeout(() => quickFill(t), 1200); } // the friend made it: count down and deal
     ack({ ok: true, code });
   });
 
@@ -1627,6 +1644,19 @@ io.on('connection', (socket) => {
     if (ok) Accounts.bumpStat('deals').catch(() => {});
     ack({ ok });
     if (ok && c.s.round === 1) alertAdmins('start', c.t).catch(() => {});
+  });
+  // Play now, finding players: hold a seat for the friend you just sent the table to
+  on('holdSeat', (_, ack) => {
+    const c = ctx(); if (!c || !c.t.pn) return ack({ ok: false });
+    const ok = holdSeat(c.t, c.me);
+    if (ok) track('seat_held', { seconds: Math.round(QUICK_HOLD_MS / 1000) });
+    ack({ ok, hold: c.t.quick ? c.t.quick.hold : 0 });
+  });
+  on('startNow', (_, ack) => {
+    const c = ctx(); if (!c || !c.t.pn || !c.t.quick || c.t.quick.startAt || c.s.status !== 'lobby') return ack({ ok: false });
+    track('start_now_tapped', { held: !!c.t.quick.hold, waited: Math.round((Date.now() - c.t.quick.at) / 1000) });
+    quickFill(c.t);
+    ack({ ok: true });
   });
   on('ready', ({ on: want }, ack) => {
     const c = ctx(); if (!c) return ack({ ok: false });
