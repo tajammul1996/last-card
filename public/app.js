@@ -684,7 +684,7 @@ $('#siForm').addEventListener('submit', async (e) => {
   e.preventDefault();
   if (me) { await switchUser(); openSignIn(afterSignIn); return; }
   const err = $('#siErr'); err.textContent = '';
-  if (authStep === 'name' && emailOn) { await goSignup(); return; }
+  if (authStep === 'name' && emailOn) { if (!$('#siEmail')) { renderAuth(); return; } await goSignup(); return; } // a sheet drawn before the server answered has no email field yet
   if (authStep === 'name' || authStep === 'signin') { await goName($('#siName').value); return; }
   if (authStep === 'guard' || authStep === 'locked') return;
   if (authStep === 'emailAsk') { await sendSignInCode(authName); return; }
@@ -782,7 +782,9 @@ socket.on('connect', async () => {
   everConnected = true; heard(); connPaint();
   const r = await send('hello', { token, session, installed: isStandalone(), ...visitInfo() }, true);
   if (r.build) { if (!build) build = (window.LC_V && window.LC_V !== '__V__' ? window.LC_V : '') || r.build; noteServerBuild(r.build); } // an older saved copy of the app updates itself
-  if (r.ok) { me = r.account || null; emailOn = !!r.emailOn; if (!r.sessionValid) { session = ''; store('lc-session', ''); } last = r.last || null; saveMe(); }
+  if (r.ok) { const was = emailOn; me = r.account || null; emailOn = !!r.emailOn; if (!r.sessionValid) { session = ''; store('lc-session', ''); } last = r.last || null; saveMe();
+    // the sign-up sheet opened before the server said whether email is on: draw it again so its fields match
+    if (was !== emailOn && !me && !$('#signin').hidden && authStep === 'name') renderAuth(); }
   if (r.ok) { connReady = true; readyWaiters.splice(0).forEach((f) => f()); }
   if (r.ok && !phStarted) { startAnalytics(r.analytics); if (r.analytics) { trackOpened(); reportUpdate(); } } else phWho();
   ready = true; $('#homeNote').textContent = '';
