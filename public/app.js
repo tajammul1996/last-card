@@ -316,7 +316,7 @@ document.addEventListener('click', (e) => {
    (The old "I'm new / I've played before" choice made people pick wrong and create a second name.)
    Names used on this phone show as one-tap buttons, and claiming a new name on a phone that
    already played as someone else asks once whether that's you. */
-let authStep = 'name', authName = '', authInfo = null, guardOk = false, checkTimer = null, emailTimer = null, checkSeq = 0, emailOn = false, authEmail = '', typoSeen = '';
+let authStep = 'name', authName = '', authInfo = null, guardOk = false, checkTimer = null, emailTimer = null, checkSeq = 0, emailOn = false, playFirst = false, authEmail = '', typoSeen = '';
 // common slips in the part after @, fixed with one tap before any code goes out
 const DOMAIN_FIX = { 'gmial.com': 'gmail.com', 'gmai.com': 'gmail.com', 'gmal.com': 'gmail.com', 'gamil.com': 'gmail.com', 'gnail.com': 'gmail.com', 'gmail.co': 'gmail.com', 'gmail.con': 'gmail.com', 'gmaill.com': 'gmail.com', 'gmail.cm': 'gmail.com', 'gmali.com': 'gmail.com',
   'hotmial.com': 'hotmail.com', 'hotmal.com': 'hotmail.com', 'hotmail.co': 'hotmail.com', 'hotmail.con': 'hotmail.com', 'yaho.com': 'yahoo.com', 'yahooo.com': 'yahoo.com', 'yahoo.con': 'yahoo.com', 'yhoo.com': 'yahoo.com',
@@ -395,10 +395,10 @@ function daysAgo(t) {
 function resetAuth() { authStep = 'name'; authName = ''; authInfo = null; guardOk = false; authEmail = ''; typoSeen = ''; }
 function renderAuth() {
   const go = $('#siGo'), body = $('#siBody'); go.hidden = false; go.disabled = false; $('#siErr').textContent = '';
-  $('#haPractice').hidden = authStep !== 'name'; $('#haNote').hidden = authStep !== 'name' || !emailOn;
+  $('#haPractice').hidden = authStep !== 'name'; $('#haNote').hidden = authStep !== 'name' || !emailOn || playFirst;
   const nm = esc(authName), key = authName.toLowerCase();
   const alt = $('#siAfter'); if (alt) alt.innerHTML = '';
-  if (authStep === 'name' && emailOn) {
+  if (authStep === 'name' && emailOn && !playFirst) {
     const known = knownNames(), inv = view === 'invite';
     body.innerHTML = `${known.length ? `<section class="known" aria-labelledby="knT"><h3 class="known-h" id="knT">Played on this phone</h3>${known.map((k) => `<button type="button" class="known-btn" data-known="${esc(k.name)}">${avatarFor(k.name.toLowerCase(), k.name)}<span class="t"><b>Continue as ${esc(k.name)}</b>${k.at ? `<span>Last here ${daysAgo(k.at)}</span>` : ''}</span>${CHEV}</button>`).join('')}</section><div class="or-line" aria-hidden="true"><span>or someone new</span></div>` : ''}
       <label class="fld" for="siName">Pick a username
@@ -421,10 +421,11 @@ function renderAuth() {
       <label class="fld" for="siName">${authStep === 'signin' ? 'Your username or email' : !me && view === 'invite' ? 'Pick a username to join' : !me && view === 'home' ? 'Pick a username' : emailOn ? 'Your username, or email' : 'Your username'}
         <input id="siName" class="inp" maxlength="${emailOn ? 254 : 18}" placeholder="${emailOn ? 'sam_k or you@email.com' : 'sam_k'}" autocomplete="username" autocapitalize="none" spellcheck="false" enterkeyhint="next" aria-describedby="siHint" value="${nm}">
       </label>
-      <p class="hint" id="siHint" role="status">${authStep === 'signin' ? 'We’ll email a code to the address on your account.' : 'New here? Pick a username: 3+ letters or numbers, no spaces.'}</p>
+      <p class="hint" id="siHint" role="status">${authStep === 'signin' ? 'We’ll email a code to the address on your account.' : 'New here? Pick a username: 3+ letters or numbers, no spaces.'}</p>${authStep === 'name' && playFirst ? '<p class="note pf-note">No email needed to play. Add it after the game to keep your name and wins.</p>' : ''}
       <div id="siFix"></div>`;
     go.textContent = authStep === 'signin' ? 'Continue' : authJoinLabel && !me && view === 'invite' ? authJoinLabel : 'Continue';
     if (authStep === 'signin' && alt) alt.innerHTML = '<p class="si-alt">New here? <button type="button" class="linkbtn" id="siSignUp">Pick a username</button></p>';
+    if (authStep === 'name' && playFirst && alt) alt.innerHTML = '<p class="si-alt">Played before? <button type="button" class="linkbtn" id="siSignIn">Sign in</button></p>';
     if (authName) liveCheck();
   } else if (authStep === 'emailAsk') {
     const i = authInfo || {};
@@ -606,7 +607,7 @@ async function goName(name, picked = false) {
   setTimeout(() => { const p = $('#siPin'); if (p) p.focus(); }, 30);
 }
 async function claimUsername(name) {
-  const r = await withBusy($('#siGo'), 'Signing in…', () => send('login', { name, mode: 'guest', known: knownNames().filter((k) => k.name.toLowerCase() !== name.toLowerCase()).length }, true));
+  const r = await withBusy($('#siGo'), 'Signing in…', () => send('login', { name, mode: 'guest', ref: refInfo(), known: knownNames().filter((k) => k.name.toLowerCase() !== name.toLowerCase()).length }, true));
   if (!r.ok) { authStep = 'name'; renderAuth(); setHint('bad', r.error || 'Couldn’t claim that. Try again.'); if (r.fix) $('#siFix').innerHTML = `<button type="button" class="fixchip" data-fix="${esc(r.fix)}">Use @${esc(r.fix)}</button>`; return; }
   finishSignIn(r);
 }
@@ -684,7 +685,7 @@ $('#siForm').addEventListener('submit', async (e) => {
   e.preventDefault();
   if (me) { await switchUser(); openSignIn(afterSignIn); return; }
   const err = $('#siErr'); err.textContent = '';
-  if (authStep === 'name' && emailOn) { if (!$('#siEmail')) { renderAuth(); return; } await goSignup(); return; } // a sheet drawn before the server answered has no email field yet
+  if (authStep === 'name' && emailOn && !playFirst) { if (!$('#siEmail')) { renderAuth(); return; } await goSignup(); return; } // a sheet drawn before the server answered has no email field yet
   if (authStep === 'name' || authStep === 'signin') { await goName($('#siName').value); return; }
   if (authStep === 'guard' || authStep === 'locked') return;
   if (authStep === 'emailAsk') { await sendSignInCode(authName); return; }
@@ -782,9 +783,9 @@ socket.on('connect', async () => {
   everConnected = true; heard(); connPaint();
   const r = await send('hello', { token, session, installed: isStandalone(), ...visitInfo() }, true);
   if (r.build) { if (!build) build = (window.LC_V && window.LC_V !== '__V__' ? window.LC_V : '') || r.build; noteServerBuild(r.build); } // an older saved copy of the app updates itself
-  if (r.ok) { const was = emailOn; me = r.account || null; emailOn = !!r.emailOn; if (!r.sessionValid) { session = ''; store('lc-session', ''); } last = r.last || null; saveMe();
+  if (r.ok) { const was = emailOn + ':' + playFirst; me = r.account || null; emailOn = !!r.emailOn; playFirst = !!r.playFirst; if (!r.sessionValid) { session = ''; store('lc-session', ''); } last = r.last || null; saveMe();
     // the sign-up sheet opened before the server said whether email is on: draw it again so its fields match
-    if (was !== emailOn && !me && !$('#signin').hidden && authStep === 'name') renderAuth(); }
+    if (was !== emailOn + ':' + playFirst && !me && !$('#signin').hidden && authStep === 'name') renderAuth(); }
   if (r.ok) { connReady = true; readyWaiters.splice(0).forEach((f) => f()); }
   if (r.ok && !phStarted) { startAnalytics(r.analytics); if (r.analytics) { trackOpened(); reportUpdate(); } } else phWho();
   ready = true; $('#homeNote').textContent = '';
@@ -1096,9 +1097,9 @@ function paintNow() {
     card = `<section class="hero1" aria-labelledby="h1T"><div class="fan3" aria-hidden="true">${fan}</div>
       <h1 id="h1T">Match colours.<br>Call “Last card!”<br>Win.</h1>
       <p>A quick card game for your phone. Free, nothing to install.</p>
-      <button class="btn gold block" id="h1Play">${HI.play}Play now</button>
-      <button class="btn block" id="h1Friends">${HI.people}Play with friends</button></section>
-      <p class="h-note">Username and email next, about 20 seconds.</p>`;
+      <button class="btn gold block h1b" id="h1Play">${HI.play}<span class="t"><b>Play now</b><span>With players online. Starts in seconds.</span></span></button>
+      <button class="btn block h1b" id="h1Friends">${HI.people}<span class="t"><b>Play with friends</b><span>Send a link. They join with one tap.</span></span></button></section>
+      <p class="h-note">${playFirst ? 'Just a username to start. No email needed to play.' : 'Username and email next, about 20 seconds.'}</p>`;
   } else if (k === 'offline') {
     card = `<section class="now calm" role="status"><p class="eye">${HI.off}You’re offline</p><h2>Practice while you wait</h2><p>Tables come back when you reconnect.</p><button class="btn gold block" id="nowGo">${HI.bot}Practice</button></section>`;
     links = false;
@@ -1935,9 +1936,11 @@ async function showBoard(from) {
   $('#lbRows').innerHTML = rest.length ? rest.map((x) => `<li class="lbrow ${x.me ? 'me' : ''}">${row(x)}</li>`).join('')
     : (r.rows.length ? '' : `<li class="lbrow"><span></span><span class="nm"><b>No wins ${boardPeriod === 'week' ? 'this week' : 'yet'}</b><small>Finish a round while signed in and you’ll show up here.</small></span><span></span></li>`);
   $('#lbRows').setAttribute('start', isWide() ? '1' : '4');
-  const showMine = r.mine && (!isWide() || r.mine.rank > 8);
+  const showMine = r.mine && (r.mine.unranked || !isWide() || r.mine.rank > 8);
   $('#mineBar').hidden = !showMine;
-  if (showMine) $('#mineRow').innerHTML = `<span class="rk" style="color:var(--gold)">#${r.mine.rank}</span><span class="nm"><b>You · ${esc(r.mine.name)}</b><small>${r.mine.played} games · ${pct(r.mine)} won</small></span><span class="w">${r.mine.wins}</span><span class="xc">${r.mine.played}</span><span class="xc">${pct(r.mine)}</span><span class="xc last">${ago(r.mine.last)}</span>`;
+  { const tb = $('#tabbar'); $('#mineBar').style.bottom = tb && !tb.hidden && getComputedStyle(tb).display !== 'none' ? tb.offsetHeight + 'px' : ''; } // above the tab bar, not under it
+  if (showMine && r.mine.unranked) { $('#mineRow').innerHTML = `<span class="rk" style="color:var(--gold)">#${r.mine.rank}?</span><span class="nm"><b>You · ${esc(r.mine.name)}</b><small>You’d be #${r.mine.rank}. Add your email to show on Ranks.</small></span><button type="button" class="btn sm gold" id="mineKeep">Add email</button>`; $('#mineKeep').onclick = () => openKeep('ranks'); }
+  else if (showMine) $('#mineRow').innerHTML = `<span class="rk" style="color:var(--gold)">#${r.mine.rank}</span><span class="nm"><b>You · ${esc(r.mine.name)}</b><small>${r.mine.played} games · ${pct(r.mine)} won</small></span><span class="w">${r.mine.wins}</span><span class="xc">${r.mine.played}</span><span class="xc">${pct(r.mine)}</span><span class="xc last">${ago(r.mine.last)}</span>`;
   $('#lbNote').textContent = (me ? '' : 'Sign in to get on the board. ') + 'A round counts when someone wins by playing their last card.';
 }
 $('#lbGames').addEventListener('click', (e) => { const b = e.target.closest('[data-g]'); if (b) { boardGame = b.dataset.g; showBoard(boardFrom); } });
@@ -2418,8 +2421,10 @@ function keepCardHTML(where, won) {
       <div class="k-links">${c ? '<button class="linkbtn k-resend">Send a new code</button>' : '<span></span>'}<button class="linkbtn muted k-change">Change email</button></div></section>`;
   }
   if (!needsKeep() || !emailOn) return '';
-  const title = won ? 'Keep this win safe' : `Keep @${esc(me.name)} yours`;
-  const line = won ? 'Add your email so your wins follow you to any phone.' : where === 'home' ? 'Your wins and rank are only on this phone. Add an email to sign in anywhere.' : 'Add your email so your wins follow you to any phone.';
+  const pf = playFirst && me.protect === 'none';
+  const title = won ? (pf ? `Keep @${esc(me.name)} and this win` : 'Keep this win safe') : `Keep @${esc(me.name)} yours`;
+  const line = pf ? 'Add your email so they’re yours on any phone and you show on Ranks. Names without one are freed after a week without a game.'
+    : won ? 'Add your email so your wins follow you to any phone.' : where === 'home' ? 'Your wins and rank are only on this phone. Add an email to sign in anywhere.' : 'Add your email so your wins follow you to any phone.';
   return `<section class="keep2" id="keep_${where}" aria-labelledby="kt_${where}"><div class="k-top">${SHIELD_IC}<div><b id="kt_${where}">${title}</b><p>${line}</p></div></div>
     <form class="k-row k-form"><input class="inp k-email" type="email" inputmode="email" autocomplete="email" maxlength="254" placeholder="you@example.com" aria-label="Your email"><button class="btn gold">Send code</button></form>
     <p class="err k-err" role="alert"></p></section>`;
@@ -2549,6 +2554,7 @@ function openKeep(from, preset, startStep) {
 function wireOver() {
   wireKeepCard('over');
   const pn = $('#pwNudgeWa'); if (pn) pn.onclick = () => shared('whatsapp', 'powers_nudge', inviteLink());
+  const sw = $('#seatWa'); if (sw) sw.onclick = () => shared('whatsapp', 'seat_round_over', inviteLink());
   if (rewardQueue.length) setTimeout(maybeShowReward, 1500);
   const ob = $('#overBoard'); if (ob) ob.onclick = () => showBoard('game');
   const oc = $('#overChat'); if (oc) oc.onclick = openChat;
@@ -3405,6 +3411,12 @@ function pwNudgeHTML() {
   return `<section class="pw-nudge"><div class="pn-top">${miniBack(pw.back, 32)}<span><b>${esc(nameOf(used[0]))} used ${pw.name} this round</b><span>Bring one friend and Swap is yours too.</span></span></div>
     <a class="btn wa-btn block" id="pwNudgeWa" href="${waHref(shareText(nameOf(G.host), tagLink(inviteLink(), 'whatsapp')))}" target="_blank" rel="noopener">${WA_IC}Invite a friend</a></section>`;
 }
+// Play now, round over: a computer player gives up their seat next round to anyone who opens this table's link
+function seatHTML() {
+  if (!me || G.practice || !G.pn || !G.order.includes(G.me)) return '';
+  return `<section class="seat-ask"><span class="t"><b>A seat opens next round</b><span>Send it to a friend.</span></span>
+    <a class="btn sm wa-btn" id="seatWa" href="${waHref(shareText(me.name, tagLink(inviteLink(), 'whatsapp')))}" target="_blank" rel="noopener" aria-label="Send the seat on WhatsApp">${WA_IC}Send</a></section>`;
+}
 // joined between rounds: you're in, here's who's here, one button
 function newcomerHTML() {
   const others = G.players.filter((p) => p.id !== G.me), host = G.players.find((p) => p.id === G.host);
@@ -3443,10 +3455,10 @@ function overHTML() {
   const keep = (needsKeep() || !!(me && me.pending)) && G.order.includes(G.me);
   return `<div class="sheet over-sheet"><div class="sheet-card" role="dialog" aria-labelledby="winT">
     <span class="grab" aria-hidden="true"></span>
-    ${head('Round ' + (G.round || 1), title, rec ? `<span class="ov-rec">${ICON.trophy}+1${rec.rank ? ' · #' + rec.rank + (rec.week ? ' this week' : '') : ''}</span>` : '')}
+    ${head('Round ' + (G.round || 1), title, rec ? `<span class="ov-rec">${ICON.trophy}+1${rec.rank ? (rec.unranked ? ' · unranked' : ' · #' + rec.rank + (rec.week ? ' this week' : '')) : ''}</span>` : '')}
     <div class="ov-stand"><div class="ov-th"><span>Player</span><span>Round wins</span></div>
       ${ps.map((u) => `<div class="ov-row">${av(u, 'sm')}<b>${nm(u)}</b><span class="ov-left">${left(u)}</span><span class="ov-n">${G.wins[u] || 0}</span></div>`).join('')}</div>
-    ${pwNudgeHTML()}
+    ${pwNudgeHTML() || seatHTML()}
     ${readyHTML()}
     <div class="ov-btns"><button class="btn ov-b" id="overBoard">${ICON.rank || ''}Ranks</button><button class="btn ov-b" id="overChat">${ICON_CHAT}<span id="overChatN">Chat${unread ? ' · ' + (unread > 9 ? '9+' : unread) : ''}</span></button><button class="btn ov-b out" id="overLeave">${LV_ICON.out.replace('width="22" height="22"', 'width="18" height="18"')}Leave</button></div>
     ${keep && emailOn ? keepCardHTML('over', G.winner === G.me) : keep ? `<div class="keep-card" id="keepCard"><span class="t"><b>Keep @${esc(me.name)} yours</b><span>Pick a PIN so you can sign in on another phone.</span></span><button class="btn sm light" id="keepOpen">Pick a PIN</button></div>` : ''}

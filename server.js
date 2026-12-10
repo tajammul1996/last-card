@@ -601,6 +601,24 @@ function attach(socket, t, p) {
 // Play now waits QUICK_WAIT_MS for real people, with computer players taking seats along the way, then deals.
 // Computer players never show in Ranks, online lists or "played with"; a round one of them wins isn't recorded.
 const QUICK_SEATS = 4;
+// Play first: with email on, a new player can start with just a username and add the email after a game.
+// PLAY_FIRST=0 goes back to "email before the first game".
+const playFirstOn = () => process.env.PLAY_FIRST !== '0' && Accounts.emailOn();
+// new play-first names: a few per phone a day and per network an hour, so nobody can fill the name list
+const guestMade = { dev: new Map(), ip: new Map() };
+// the address the hosting proxy saw (it adds it last to X-Forwarded-For; earlier entries can be made up by the phone)
+function clientIp(socket) {
+  const h = socket.handshake || {}, xf = String((h.headers && h.headers['x-forwarded-for']) || '').split(',').map((x) => x.trim()).filter(Boolean);
+  return xf.length ? xf[xf.length - 1] : h.address || '';
+}
+const guestRecent = (map, k, ms) => (map.get(k) || []).filter((x) => Date.now() - x < ms);
+function guestAllowed(token, ip) { return guestRecent(guestMade.dev, token, 864e5).length < 3 && (!ip || guestRecent(guestMade.ip, ip, 3600e3).length < 10); }
+// only names actually made count (a taken name tried three times doesn't use up the phone's allowance)
+function guestNoted(token, ip) {
+  if (guestMade.dev.size > 20000) guestMade.dev.clear(); if (guestMade.ip.size > 20000) guestMade.ip.clear();
+  guestMade.dev.set(token, [...guestRecent(guestMade.dev, token, 864e5), Date.now()]);
+  if (ip) guestMade.ip.set(ip, [...guestRecent(guestMade.ip, ip, 3600e3), Date.now()]);
+}
 const QUICK_WAIT_MS = Number(process.env.QUICK_WAIT_MS || 15_000);
 const QUICK_COUNT_MS = Number(process.env.QUICK_COUNT_MS || 3_000);
 const BOT_SPEED = Number(process.env.BOT_SPEED || 1); // tests run them faster
@@ -793,7 +811,7 @@ function recordRound(t, game) {
     .then(async (ok) => {
       if (!ok || botWon) return; // the "+1 · #3 this week" chip is for a person's win only
       const rows = await Accounts.leaderboard('all', 1, 'week', winner);
-      io.to(t.code).emit('recorded', { code: t.code, round: s.round, winner: s.winner, rank: rows.mine ? rows.mine.rank : null, week: true });
+      io.to(t.code).emit('recorded', { code: t.code, round: s.round, winner: s.winner, rank: rows.mine ? rows.mine.rank : null, week: true, unranked: !!(rows.mine && rows.mine.unranked) });
     })
     .catch((e) => console.error('leaderboard save failed', e.message));
 }
@@ -968,23 +986,26 @@ io.on('connection', (socket) => {
     noteTester(socket.data.account);
     await noteVisit({ attr, landing, recovery });
     if (socket.data.account) { Accounts.markActive(socket.data.account.key).catch(() => {}); Accounts.addDevice(token, socket.data.account.key).catch(() => {}); }
-    ack({ ok: true, build: BUILD, account: socket.data.account ? { name: socket.data.account.name, key: socket.data.account.key, slug: Accounts.slugOf(socket.data.account.key), protect: socket.data.account.protect || 'pin', pending: socket.data.account.pending || null, admin: isAdmin(socket), tester: isTester(socket) } : null, emailOn: Accounts.emailOn(), sessionValid: !session || !!socket.data.account, last: lastFor(), analytics: Analytics.clientConfig(token) });
+    ack({ ok: true, build: BUILD, account: socket.data.account ? { name: socket.data.account.name, key: socket.data.account.key, slug: Accounts.slugOf(socket.data.account.key), protect: socket.data.account.protect || 'pin', pending: socket.data.account.pending || null, admin: isAdmin(socket), tester: isTester(socket) } : null, emailOn: Accounts.emailOn(), playFirst: playFirstOn(), sessionValid: !session || !!socket.data.account, last: lastFor(), analytics: Analytics.clientConfig(token) });
   });
 
-  on('login', async ({ name, pin, mode, known }, ack) => {
+  on('login', async ({ name, pin, mode, known, ref }, ack) => {
     const now = Date.now();
     socket.data.logins = (socket.data.logins || []).filter((x) => now - x < 60_000);
     if (socket.data.logins.length >= 12) return ack({ ok: false, error: 'Too many tries. Wait a minute.' });
     socket.data.logins.push(now);
-    if (Accounts.emailOn() && (mode === 'guest' || mode === 'new')) return ack({ ok: false, needSignup: true, error: 'New here? Sign up with a username and your email.' });
-    const r = mode === 'reset' ? await Accounts.setNewPin(name, pin) : await Accounts.login(name, pin, mode === 'guest' ? 'guest' : mode === 'new' ? 'new' : 'back');
+    const playFirst = mode === 'guest' && playFirstOn();
+    if (Accounts.emailOn() && (mode === 'new' || (mode === 'guest' && !playFirst))) return ack({ ok: false, needSignup: true, error: 'New here? Sign up with a username and your email.' });
+    if (playFirst && !guestAllowed(socket.data.token, clientIp(socket))) { track('signin_failed', { reason: 'guest_limit', method: 'new_username' }); return ack({ ok: false, error: 'Lots of new names from here today. Try again later.' }); }
+    const r = mode === 'reset' ? await Accounts.setNewPin(name, pin) : await Accounts.login(name, pin, mode === 'guest' ? 'guest' : mode === 'new' ? 'new' : 'back', playFirst ? { playFirst: true, token: socket.data.token, ref: ref && typeof ref === 'object' ? { by: ref.by, host: ref.host } : null } : {});
     if (!r.ok) {
       track('signin_failed', { reason: r.taken ? 'taken' : r.notFound ? 'not_found' : mode === 'reset' && /expired/i.test(r.error || '') ? 'expired_reset' : /Too many/i.test(r.error || '') ? 'locked' : /Wrong PIN/i.test(r.error || '') ? 'wrong_pin' : 'other', method: mode === 'new' ? 'new' : mode === 'reset' ? 'reset' : 'back' });
       return ack(r);
     }
+    if (playFirst && r.created) guestNoted(socket.data.token, clientIp(socket));
     socket.data.account = { key: r.key, name: r.name, since: r.since || 0, protect: r.protect, pending: r.pending || null, tester: !!r.tester };
     noteTester(socket.data.account);
-    if (!isAdmin(socket)) { Analytics.link(r.key, socket.data.token); track('signed_in', { method: r.newPin ? 'reset' : r.created ? (mode === 'guest' ? 'new_username' : 'new') : 'back', known_on_device: Number(known) || 0 }); }
+    if (!isAdmin(socket)) { Analytics.link(r.key, socket.data.token); track('signed_in', { method: r.newPin ? 'reset' : r.created ? (mode === 'guest' ? 'new_username' : 'new') : 'back', known_on_device: Number(known) || 0, play_first: playFirst }); }
     Accounts.markActive(r.key).catch(() => {}); Accounts.addDevice(socket.data.token, r.key).catch(() => {});
     if (r.created) Accounts.bumpStat('signups').catch(() => {});
     const c = ctx();
@@ -1288,7 +1309,7 @@ io.on('connection', (socket) => {
     if (socket.data.shares.length >= 20) return ack({ ok: false });
     socket.data.shares.push(now);
     const c = ctx(), type = link === 'personal' ? 'personal' : 'table';
-    const props = { method, from: ['home', 'sheet', 'lobby', 'powers_nudge'].includes(from) ? from : 'other', link_type: type };
+    const props = { method, from: ['home', 'sheet', 'lobby', 'powers_nudge', 'seat_round_over'].includes(from) ? from : 'other', link_type: type };
     track('invite_shared', props);
     const who = socket.data.account ? socket.data.account.key : socket.data.token;
     let first = false;
@@ -1558,7 +1579,7 @@ io.on('connection', (socket) => {
     // who has the app open right now (signed in, connected)
     const on = new Set();
     for (const sock of io.sockets.sockets.values()) if (sock.connected && sock.data.account) on.add(sock.data.account.key);
-    const pub = (x) => x && ({ rank: x.rank, name: x.name, wins: x.wins, played: x.played, last: x.last, me: x.key === mineKey, online: on.has(x.key) });
+    const pub = (x) => x && ({ rank: x.rank, name: x.name, wins: x.wins, played: x.played, last: x.last, me: x.key === mineKey, online: on.has(x.key), ...(x.unranked ? { unranked: true } : {}) });
     ack({ ok: true, game: g, period: per, games: Accounts.GAMES, persistent: Accounts.persistent(), rows: rows.map(pub), mine: pub(rows.mine), online: on.size });
   });
 
