@@ -3393,6 +3393,7 @@ function phoneActions(el, myTurn, hand, seated) {
   let main;
   if (canCall) main = (armedCall ? '<button class="lcdone" data-a="arm" aria-pressed="true"><svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="3" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M5 12.5l4.5 4.5L19 7.5"/></svg>Last card called</button>' : '<button class="lcbtn" data-a="arm" aria-pressed="false">Last card!</button>');
   if (canCall && chip) main = `<div class="slot-row">${main}${chip}</div>`;
+  else if (canCall) { /* keep the Last card! button: on your turn with two cards it is the one thing to tap */ }
   else if (extra.length) main = '';
   else if (!myTurn && n > 1 && !G.practice) main = '<div class="t2-reacts" role="group" aria-label="Quick reactions"><button data-e="😂" aria-label="Laugh">😂</button><button data-e="😱" aria-label="Shock">😱</button><button data-e="😤" aria-label="Annoyed">😤</button><button data-e="👏" aria-label="Clap">👏</button></div>';
   else main = lbl;
