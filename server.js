@@ -103,6 +103,7 @@ const SHORT_LINKS = {
   yt1: { utm_source: 'youtube', utm_medium: 'shorts', utm_campaign: 'short-a' },
   yt2: { utm_source: 'youtube', utm_medium: 'shorts', utm_campaign: 'short-b' },
   yt3: { utm_source: 'youtube', utm_medium: 'shorts', utm_campaign: 'short-c' },
+  yt4: { utm_source: 'youtube', utm_medium: 'shorts', utm_campaign: 'short-d' },
 };
 function shortLink(pathname) {
   const m = /^\/([a-z0-9-]{1,20})\/?$/i.exec(pathname);
