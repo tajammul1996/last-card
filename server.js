@@ -97,12 +97,26 @@ function indexMtime() { try { return fs.statSync(path.join(PUBLIC, 'index.html')
 function indexHtml() {
   return fs.readFileSync(path.join(PUBLIC, 'index.html'), 'utf8').replace(/__V__/g, BUILD);
 }
+// Short links people type from a video (YouTube Shorts links aren't clickable): each one lands on the home page
+// with its campaign tags, so PostHog can tell the videos apart. Add a line here for each new video.
+const SHORT_LINKS = {
+  yt1: { utm_source: 'youtube', utm_medium: 'shorts', utm_campaign: 'short-a' },
+  yt2: { utm_source: 'youtube', utm_medium: 'shorts', utm_campaign: 'short-b' },
+  yt3: { utm_source: 'youtube', utm_medium: 'shorts', utm_campaign: 'short-c' },
+};
+function shortLink(pathname) {
+  const m = /^\/([a-z0-9-]{1,20})\/?$/i.exec(pathname);
+  const tags = m && Object.prototype.hasOwnProperty.call(SHORT_LINKS, m[1].toLowerCase()) ? SHORT_LINKS[m[1].toLowerCase()] : null;
+  return tags ? '/?' + new URLSearchParams(tags).toString() : null;
+}
 const TYPES = { '.html': 'text/html; charset=utf-8', '.js': 'text/javascript; charset=utf-8', '.svg': 'image/svg+xml', '.json': 'application/json', '.webmanifest': 'application/manifest+json', '.png': 'image/png' };
 const server = http.createServer((req, res) => {
   const url = new URL(req.url, 'http://x');
   if (url.pathname === '/healthz') { res.writeHead(200, { 'content-type': 'text/plain' }); return res.end('ok'); }
   if (url.pathname === '/move.json') { res.writeHead(200, { 'content-type': 'application/json', 'cache-control': 'no-store' }); return res.end(JSON.stringify({ to: PUBLIC_HOST })); }
   if (req.method === 'POST' && (url.pathname === '/handoff' || url.pathname === '/handoff/redeem')) return handoff(req, res, url.pathname);
+  const short = shortLink(url.pathname);
+  if (short) { res.writeHead(302, { location: short, 'cache-control': 'no-store' }); return res.end(); }
   if (/^\/t\/[^/]{1,60}\/?$/.test(url.pathname)) return servePersonal(req, res, url);
   if (url.pathname === '/qr.svg') return serveQr(req, res, url);
   const file = url.pathname === '/' ? '/index.html' : url.pathname;
