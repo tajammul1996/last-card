@@ -10,7 +10,7 @@ const assert = (c, m) => { if (!c) throw new Error(m); };
 const get = (path) => new Promise((res) => http.get(URL + path, { headers: { host: 'saylastcard.com' } }, (r) => { r.resume(); r.on('end', () => res({ status: r.statusCode, location: r.headers.location })); }));
 (async () => {
   await ready;
-  for (const [path, campaign] of [['/yt1', 'short-a'], ['/yt2', 'short-b'], ['/yt3', 'short-c'], ['/YT1/', 'short-a']]) {
+  for (const [path, campaign] of [['/yt1', 'short-a'], ['/yt2', 'short-b'], ['/yt3', 'short-c'], ['/yt4', 'short-d'], ['/YT1/', 'short-a']]) {
     const r = await get(path);
     assert(r.status === 302, path + ' redirects: ' + r.status);
     assert(r.location === '/?utm_source=youtube&utm_medium=shorts&utm_campaign=' + campaign, path + ' tags: ' + r.location);
