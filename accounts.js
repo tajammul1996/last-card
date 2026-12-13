@@ -50,13 +50,12 @@ async function init(url) {
 // ---- tiny storage layer so the same code runs with or without Redis ----
 // Display names never change, so keep them in memory: the leaderboard then needs no per-player reads.
 const names = new Map(); // account key -> display name
-// Names made with "play first" (just a username) stay off Ranks until they add an email.
-const unranked = new Set();
+// a name made with "play first" (just a username, no email yet): it's on Ranks like everyone,
+// but gets no rewards or inviter credit until it has an email, and is freed after a week without a game
 const isGuest = (a) => !!(a && a.guest && !a.email && !a.hash && !a.tester);
 function noteName(k, v) {
   if (!v || !v.name || !k.startsWith('lc:acct:')) return;
-  const key = k.slice(8); names.set(key, v.name);
-  if (isGuest(v) !== unranked.has(key)) { if (isGuest(v)) unranked.add(key); else unranked.delete(key); lbCache.clear(); }
+  names.set(k.slice(8), v.name);
 }
 async function get(k) {
   if (r) { const v = await r.get(k); const o = v ? JSON.parse(v) : null; noteName(k, o); return o; }
@@ -294,7 +293,7 @@ async function liveAcct(key) {
 }
 async function freeName(key, acct) {
   await del(K.acct(key));
-  names.delete(key); unranked.delete(key); lbCache.clear();
+  names.delete(key); lbCache.clear();
   const wk = Math.floor((Math.floor(Date.now() / 864e5) + 3) / 7);
   for (const g of [ALL, ...Object.keys(GAMES)]) for (const w of [null, ...[0, 1, 2, 3, 4, 5, 6].map((i) => 'w' + (wk - i))]) { await zrem(K.wins(g, w), key); await zrem(K.played(g, w), key); }
   await hdel(K.last, key); await zrem(K_BROUGHT, key); await zrem(JOINED, key);
@@ -471,7 +470,6 @@ async function rankedRows(g, period) {
     const vals = await r.mGet(missing.map(K.acct));
     vals.forEach((v, i) => { try { const a = v && JSON.parse(v); if (a && a.name) noteName(K.acct(missing[i]), a); } catch (e) {} });
   } else for (const k of missing) await get(K.acct(k));
-  keys = keys.filter((k) => !unranked.has(k));
   const rows = keys.map((k) => {
     const w = wins.get(k) || 0, p = Math.max(played.get(k) || 0, w);
     return { key: k, name: names.get(k) || k, wins: w, played: p, last: last[k] || null };
@@ -485,12 +483,7 @@ const byRank = (a, b) => b.wins - a.wins || (b.wins / (b.played || 1)) - (a.wins
 async function leaderboard(game, limit = 50, period = 'all', mineKey = null) {
   const g = boardOf(game), per = period === 'week' ? 'week' : 'all';
   const rows = (await rankedRows(g, per)).map((x) => ({ ...x }));
-  let mine = mineKey ? rows.find((x) => x.key === mineKey) || null : null;
-  if (mineKey && !mine && unranked.has(mineKey)) { // a play-first name: where it would be with an email
-    const wk = per === 'week' ? weekId() : null, w = await zscore(K.wins(g, wk), mineKey);
-    const me = { key: mineKey, name: names.get(mineKey) || mineKey, wins: w, played: Math.max(await zscore(K.played(g, wk), mineKey), w) };
-    if (me.played) mine = { ...me, rank: rows.filter((x) => byRank(x, me) < 0).length + 1, unranked: true };
-  }
+  const mine = mineKey ? rows.find((x) => x.key === mineKey) || null : null;
   const out = rows.slice(0, limit);
   out.mine = mine;
   return out;
@@ -825,4 +818,4 @@ async function close() { if (r) { try { await flushChat(); await r.quit(); } cat
 // tests: an account as older versions made it (PIN 1234), with any extra fields (pendingEmail, ref, …)
 async function _legacy(name, extra = {}) { const salt = 'testsalt'; await set(K.acct(keyOf(name)), { name, salt, hash: await hashPin('1234', salt), created: Date.now(), ...extra }); }
 
-module.exports = { isUnranked: (key) => unranked.has(key), liveAcct, GUEST_HOLD_MS, _legacy, emailStart, emailVerify, setPinOnce, accountInfo, emailOn: () => Mailer.enabled(), slugOf, findBySlug, nameOfKey, noteMates, mates, isMate, init, login, checkName, fromSession, logout, recordResult, leaderboard, keyOf, persistent, close, savePush, pushSubs, dropPush, meta, setMeta, logChat, chatLog, allowPinReset, setNewPin, fbCreate, fbGet, fbList, fbUpdate, fbTodo, FB_STATUS, bumpStat, markActive, stats, newPlayers, signupStart, addDevice, creditRef, playedCount, setInvite, getInvite, perksOf, setBack, myFriends, inviters, formOf, noteForm, testers, makeTester, dropTester, LEVELS, GAMES };
+module.exports = { liveAcct, GUEST_HOLD_MS, _legacy, emailStart, emailVerify, setPinOnce, accountInfo, emailOn: () => Mailer.enabled(), slugOf, findBySlug, nameOfKey, noteMates, mates, isMate, init, login, checkName, fromSession, logout, recordResult, leaderboard, keyOf, persistent, close, savePush, pushSubs, dropPush, meta, setMeta, logChat, chatLog, allowPinReset, setNewPin, fbCreate, fbGet, fbList, fbUpdate, fbTodo, FB_STATUS, bumpStat, markActive, stats, newPlayers, signupStart, addDevice, creditRef, playedCount, setInvite, getInvite, perksOf, setBack, myFriends, inviters, formOf, noteForm, testers, makeTester, dropTester, LEVELS, GAMES };

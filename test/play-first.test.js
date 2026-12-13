@@ -1,5 +1,6 @@
 // Play first: with email on, a new player starts with just a username, plays Play now or a friend's table,
-// and adds the email after a game. Until then the name is off Ranks, earns no rewards and gives its inviter
+// and adds the email after a game. It's on Ranks straight away (a name without an email is still a player), but until it
+// has an email it earns no rewards and gives its inviter
 // no credit; it's freed after a week without a game (and the old phone's sign-in stops working); a phone and a
 // network can only make a few names. Older username-only names keep their place on Ranks. PLAY_FIRST=0 switches it off.
 Object.assign(process.env, { PORT: '3968', RATE_LIMIT: '100000', EMAIL_TEST: '1', QUICK_WAIT_MS: '300', QUICK_COUNT_MS: '200', BOT_SPEED: '0.02', READY_DEAL_MS: '300', POSTHOG_KEY: 'phc_test', ANALYTICS_MEMORY: '1', GUEST_HOLD_MS: '1500' });
@@ -61,15 +62,16 @@ async function winNow(c) {
   await until(() => amy.view && amy.view.status === 'playing', 5000, 'dealt');
   await winNow(amy);
   await until(() => amy.recorded.length, 3000, 'recorded chip');
-  assert(amy.recorded[0].unranked && amy.recorded[0].rank >= 1, 'the chip: unranked, with a would-be rank: ' + JSON.stringify(amy.recorded[0]));
+  assert(amy.recorded[0].rank >= 1 && !('unranked' in amy.recorded[0]), 'the chip gives a rank: ' + JSON.stringify(amy.recorded[0]));
   let lb = await amy.call('leaderboard', { game: 'all', period: 'all' });
-  assert(!lb.rows.some((x) => x.name === 'pf_amy'), 'not on Ranks without an email');
-  assert(lb.mine && lb.mine.unranked && lb.mine.wins === 1 && lb.mine.rank >= 1, 'your row says where you would be: ' + JSON.stringify(lb.mine));
+  const r0 = lb.rows.find((x) => x.name === 'pf_amy');
+  assert(r0 && r0.wins === 1 && r0.played === 1, 'on Ranks without an email: ' + JSON.stringify(r0));
+  assert(lb.mine && lb.mine.name === 'pf_amy' && lb.mine.rank >= 1, 'your row is your real place: ' + JSON.stringify(lb.mine));
   const wk = await amy.call('leaderboard', { game: 'all', period: 'week' });
-  assert(!wk.rows.some((x) => x.name === 'pf_amy') && wk.mine && wk.mine.unranked, 'off the weekly board too');
+  assert(wk.rows.some((x) => x.name === 'pf_amy' && x.wins === 1), 'on the weekly board too');
   let fr = await Accounts.myFriends('pf_host');
   assert(fr.n === 0, 'the inviter gets no credit yet: ' + fr.n);
-  ok('plays and wins, stays off Ranks, the inviter waits');
+  ok('plays and wins, shows on Ranks, the inviter waits');
 
   // 3. they add an email: on Ranks with the win they already had, and the inviter's friend counts
   const es = await amy.call('emailStart', { purpose: 'add', who: 'amy@example.com' });
@@ -81,8 +83,8 @@ async function winNow(c) {
   assert(fr.n === 1, 'the friend counts now: ' + fr.n);
   lb = await amy.call('leaderboard', { game: 'all', period: 'all' });
   const row = lb.rows.find((x) => x.name === 'pf_amy');
-  assert(row && row.wins === 1 && !lb.mine.unranked, 'on Ranks with the earlier win: ' + JSON.stringify(row));
-  ok('adding an email puts the win on Ranks and credits the inviter');
+  assert(row && row.wins === 1, 'still on Ranks with the same win, no double count: ' + JSON.stringify(row));
+  ok('adding an email keeps the win and credits the inviter');
 
   // 4. a play-first name left without a game is freed: someone else can take it, the old phone is signed out
   const bob = await guest('pf_bob');

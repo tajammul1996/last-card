@@ -862,6 +862,14 @@ socket.on('connect_error', () => {
 // the server sends a table's state just before it confirms a join, so keep the latest per table
 const latest = {}, latestChat = {};
 socket.on('state', (s) => { if (!s) return; latest[s.code] = s; if (s.code === curCode) onState(s); });
+// who came out on top when a table closes: only someone strictly ahead (a tie, or 0–0, names nobody;
+// standings list the host first on a tie only because they sat down first)
+function endHeadline(st, meName) {
+  const top = st[0], next = st[1];
+  if (!top || !top.wins) return 'Game over';
+  if (next && next.wins === top.wins) return 'It’s a tie';
+  return top.name === meName ? 'You won the most rounds' : esc(top.name) + ' won the most rounds';
+}
 socket.on('ended', (m) => {
   if (!m || m.code !== curCode) return;
   curCode = null; G = null; setHash(''); closeSheets(); hideIdle(); $('#chat').classList.remove('open'); showHome();
@@ -869,7 +877,7 @@ socket.on('ended', (m) => {
   const el = document.createElement('div'); el.className = 'sheet'; el.style.position = 'fixed'; el.style.zIndex = '50';
   el.innerHTML = `<div class="sheet-card" role="dialog" aria-modal="true" aria-labelledby="endT">
     <span class="grab" aria-hidden="true"></span>
-    <div><p class="eyebrow">${m.reason === 'idle' ? `Table ${esc(m.code)} closed: nobody played for 10 minutes` : (m.by === meName ? 'You ended the game' : esc(m.by) + ' ended the game') + (m.midRound ? ` during round ${m.rounds}` : ` after ${m.rounds} round${m.rounds === 1 ? '' : 's'}`)}</p><h2 id="endT">${m.standings[0] && m.standings[0].wins ? (m.standings[0].name === meName ? 'You won the game!' : esc(m.standings[0].name) + ' won the game!') : 'Game over'}</h2></div>
+    <div><p class="eyebrow">${m.reason === 'idle' ? `Table ${esc(m.code)} closed: nobody played for 10 minutes` : (m.by === meName ? 'You ended the game' : esc(m.by) + ' ended the game') + (m.midRound ? ` during round ${m.rounds}` : ` after ${m.rounds} round${m.rounds === 1 ? '' : 's'}`)}</p><h2 id="endT">${endHeadline(m.standings, meName)}</h2></div>
     <ol class="standings">${m.standings.map((p) => `<li>${avatarFor(p.name.toLowerCase(), p.name, { size: 'sm' })}<span class="nm">${esc(p.name)}${p.name === meName ? ' (you)' : ''}</span><span class="w">${p.wins} ★</span></li>`).join('')}</ol>
     <button class="btn gold block" style="min-height:54px">Done</button>
   </div>`;
@@ -1817,7 +1825,7 @@ function showInvite(info) {
       <div class="inv-hero"><span class="closed-ic" aria-hidden="true"><svg width="40" height="40" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M14 4h4a2 2 0 0 1 2 2v12a2 2 0 0 1-2 2h-4M3 20h11V4H3zM10 12h.01"/></svg></span>
         <h1>${c ? `Table ${esc(info.code)} has closed` : `No open table called ${esc(info.code)}`}</h1>
         <p class="note" style="font-size:16px;line-height:1.5">${c ? esc(closedLine(c)) + ' Old links stop working once a table closes.' : 'The link may be old, or a letter may be off. Tables close once a game ends or nobody plays for 10 minutes.'}</p></div>
-      ${c && c.players.length ? `<div class="closed-card">${avatarFor((c.winner || c.players[0]).toLowerCase(), c.winner || c.players[0])}<span class="t"><b>${c.winner ? esc(c.winner) + ' won the game' : 'Nobody finished a round'}</b><span>${c.rounds} round${c.rounds === 1 ? '' : 's'} with ${esc(listNames(c.players.slice(0, 4)))}</span></span></div>` : ''}
+      ${c && c.players.length ? `<div class="closed-card">${avatarFor((c.winner || c.players[0]).toLowerCase(), c.winner || c.players[0])}<span class="t"><b>${c.winner ? esc(c.winner) + ' won the most rounds' : c.tie ? 'It was a tie' : 'Nobody finished a round'}</b><span>${c.rounds} round${c.rounds === 1 ? '' : 's'} with ${esc(listNames(c.players.slice(0, 4)))}</span></span></div>` : ''}
       <div class="inv-foot">
         <button class="btn light block" id="invHome2" style="min-height:56px;font-size:17px">Go to home</button>
         <button class="btn block" id="invNew" style="min-height:54px">Open my table</button>
@@ -1936,11 +1944,10 @@ async function showBoard(from) {
   $('#lbRows').innerHTML = rest.length ? rest.map((x) => `<li class="lbrow ${x.me ? 'me' : ''}">${row(x)}</li>`).join('')
     : (r.rows.length ? '' : `<li class="lbrow"><span></span><span class="nm"><b>No wins ${boardPeriod === 'week' ? 'this week' : 'yet'}</b><small>Finish a round while signed in and you’ll show up here.</small></span><span></span></li>`);
   $('#lbRows').setAttribute('start', isWide() ? '1' : '4');
-  const showMine = r.mine && (r.mine.unranked || !isWide() || r.mine.rank > 8);
+  const showMine = r.mine && (!isWide() || r.mine.rank > 8);
   $('#mineBar').hidden = !showMine;
   { const tb = $('#tabbar'); $('#mineBar').style.bottom = tb && !tb.hidden && getComputedStyle(tb).display !== 'none' ? tb.offsetHeight + 'px' : ''; } // above the tab bar, not under it
-  if (showMine && r.mine.unranked) { $('#mineRow').innerHTML = `<span class="rk" style="color:var(--gold)">#${r.mine.rank}?</span><span class="nm"><b>You · ${esc(r.mine.name)}</b><small>You’d be #${r.mine.rank}. Add your email to show on Ranks.</small></span><button type="button" class="btn sm gold" id="mineKeep">Add email</button>`; $('#mineKeep').onclick = () => openKeep('ranks'); }
-  else if (showMine) $('#mineRow').innerHTML = `<span class="rk" style="color:var(--gold)">#${r.mine.rank}</span><span class="nm"><b>You · ${esc(r.mine.name)}</b><small>${r.mine.played} games · ${pct(r.mine)} won</small></span><span class="w">${r.mine.wins}</span><span class="xc">${r.mine.played}</span><span class="xc">${pct(r.mine)}</span><span class="xc last">${ago(r.mine.last)}</span>`;
+  if (showMine) $('#mineRow').innerHTML = `<span class="rk" style="color:var(--gold)">#${r.mine.rank}</span><span class="nm"><b>You · ${esc(r.mine.name)}</b><small>${r.mine.played} games · ${pct(r.mine)} won</small></span><span class="w">${r.mine.wins}</span><span class="xc">${r.mine.played}</span><span class="xc">${pct(r.mine)}</span><span class="xc last">${ago(r.mine.last)}</span>`;
   $('#lbNote').textContent = (me ? '' : 'Sign in to get on the board. ') + 'A round counts when someone wins by playing their last card.';
 }
 $('#lbGames').addEventListener('click', (e) => { const b = e.target.closest('[data-g]'); if (b) { boardGame = b.dataset.g; showBoard(boardFrom); } });
@@ -2435,7 +2442,7 @@ function keepCardHTML(where, won) {
   if (!needsKeep() || !emailOn) return '';
   const pf = playFirst && me.protect === 'none';
   const title = won ? (pf ? `Keep @${esc(me.name)} and this win` : 'Keep this win safe') : `Keep @${esc(me.name)} yours`;
-  const line = pf ? 'Add your email so they’re yours on any phone and you show on Ranks. Names without one are freed after a week without a game.'
+  const line = pf ? 'Add your email so they’re yours on any phone. Names without one are freed after a week without a game.'
     : won ? 'Add your email so your wins follow you to any phone.' : where === 'home' ? 'Your wins and rank are only on this phone. Add an email to sign in anywhere.' : 'Add your email so your wins follow you to any phone.';
   return `<section class="keep2" id="keep_${where}" aria-labelledby="kt_${where}"><div class="k-top">${SHIELD_IC}<div><b id="kt_${where}">${title}</b><p>${line}</p></div></div>
     <form class="k-row k-form"><input class="inp k-email" type="email" inputmode="email" autocomplete="email" maxlength="254" placeholder="you@example.com" aria-label="Your email"><button class="btn gold">Send code</button></form>
@@ -3474,7 +3481,7 @@ function overHTML() {
   const keep = (needsKeep() || !!(me && me.pending)) && G.order.includes(G.me);
   return `<div class="sheet over-sheet"><div class="sheet-card" role="dialog" aria-labelledby="winT">
     <span class="grab" aria-hidden="true"></span>
-    ${head('Round ' + (G.round || 1), title, rec ? `<span class="ov-rec">${ICON.trophy}+1${rec.rank ? (rec.unranked ? ' · unranked' : ' · #' + rec.rank + (rec.week ? ' this week' : '')) : ''}</span>` : '')}
+    ${head('Round ' + (G.round || 1), title, rec ? `<span class="ov-rec">${ICON.trophy}+1${rec.rank ? ' · #' + rec.rank + (rec.week ? ' this week' : '') : ''}</span>` : '')}
     <div class="ov-stand"><div class="ov-th"><span>Player</span><span>Round wins</span></div>
       ${ps.map((u) => `<div class="ov-row">${av(u, 'sm')}<b>${nm(u)}</b><span class="ov-left">${left(u)}</span><span class="ov-n">${G.wins[u] || 0}</span></div>`).join('')}</div>
     ${pwNudgeHTML() || seatHTML()}

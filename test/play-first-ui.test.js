@@ -1,6 +1,6 @@
 // Play first in a real browser at 360x640: the first screen says who each button plays with and that no email is
 // needed; Play now asks for a username only and goes straight to the table; after a win the round-over sheet asks to
-// keep the name and win (email) and offers the free seat to a friend (counted as a share); Ranks shows where you'd be.
+// keep the name and win (email) and offers the free seat to a friend (counted as a share); Ranks shows you like anyone.
 // A friend's link also takes just a username.
 const fs = require('fs');
 const CHROME = [process.env.CHROME_PATH, '/usr/bin/google-chrome', '/usr/bin/chromium', '/usr/bin/chromium-browser', '/Applications/Google Chrome.app/Contents/MacOS/Google Chrome'].find((p) => p && fs.existsSync(p));
@@ -64,8 +64,8 @@ async function page(path = '/') {
     await pg.waitForSelector('#seatWa', { state: 'attached', timeout: 6000 });
     const sheet = await pg.textContent('.over-sheet');
     assert(/A seat opens next round/.test(sheet), 'the free seat is offered');
-    assert(/Keep @pfui_amy and this win/.test(sheet) && /show on Ranks/.test(sheet), 'keep your name and win: ' + sheet.slice(0, 400));
-    await until(() => pg.evaluate(() => /unranked/.test((document.querySelector('.ov-rec') || {}).textContent || '')), 4000, 'the chip says add email to rank');
+    assert(/Keep @pfui_amy and this win/.test(sheet) && /any phone/.test(sheet), 'keep your name and win: ' + sheet.slice(0, 400));
+    await until(() => pg.evaluate(() => /#\d+ this week/.test((document.querySelector('.ov-rec') || {}).textContent || '')), 4000, 'the chip gives your rank this week');
     const href = await pg.getAttribute('#seatWa', 'href');
     assert(/wa\.me/.test(href) && /utm_source%3Dwhatsapp/.test(href) && new RegExp(t.code).test(href), 'a WhatsApp link to this table: ' + href);
     await pg.evaluate(() => { const a = document.querySelector('#seatWa'); a.removeAttribute('href'); a.click(); });
@@ -74,10 +74,9 @@ async function page(path = '/') {
 
     // 4. Ranks: where you'd be, with an Add email button
     await pg.click('#overBoard');
-    await pg.waitForSelector('#mineKeep', { state: 'visible' });
-    assert(/You’d be #\d+/.test(await pg.textContent('#mineRow')), 'your row says where you would be');
+    await until(async () => /pfui_amy/.test(await pg.textContent('#board')), 5000, 'you are on Ranks without an email');
     assert(!pg.errs.length, 'no page errors: ' + pg.errs.join(' | '));
-    ok('Ranks: where you would be, Add email');
+    ok('Ranks: you are on the board');
 
     // 5. a friend's link: just a username, then you're at the table
     const h = io(URL, { transports: ['websocket'], forceNew: true });
