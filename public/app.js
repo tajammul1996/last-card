@@ -2567,6 +2567,7 @@ function wireOver() {
   wireKeepCard('over');
   const pn = $('#pwNudgeWa'); if (pn) pn.onclick = () => shared('whatsapp', 'powers_nudge', inviteLink());
   const sw = $('#seatWa'); if (sw) sw.onclick = () => shared('whatsapp', 'seat_round_over', inviteLink());
+  const sc = $('#seatCopy'); if (sc) sc.onclick = () => { shared('copy', 'seat_round_over', inviteLink()); copyLink(tagLink(inviteLink(), 'copy')); };
   if (rewardQueue.length) setTimeout(maybeShowReward, 1500);
   const ob = $('#overBoard'); if (ob) ob.onclick = () => showBoard('game');
   const oc = $('#overChat'); if (oc) oc.onclick = openChat;
@@ -3250,7 +3251,8 @@ function renderHand(hand, myTurn, prevScroll, R) {
     if (pwFresh) { const li = hand.length - 1; idx.splice(idx.indexOf(li), 1); const at = G.fresh.kind === 'swap' && swapSlot && swapSlot.round === G.round ? Math.min(swapSlot.k, idx.length) : 0; idx.splice(at, 0, li); }
   }
   handOrder = idx;
-  const wide = isWide(), w = wide ? (window.innerHeight < 820 ? 74 : 88) : window.innerWidth < 370 || window.innerHeight < 760 ? 66 : window.innerHeight >= 800 ? 80 : 74;
+  // computers: short laptop screens (1366×768, 1280×720 and 1920 at 150% leave 600–660 px of page) get smaller cards so the whole hand fits
+  const wh = window.innerHeight, wide = isWide(), w = wide ? (wh < 640 ? 62 : wh < 720 ? 68 : wh < 820 ? 74 : 88) : window.innerWidth < 370 || window.innerHeight < 760 ? 66 : window.innerHeight >= 800 ? 80 : 74;
   if (pendingPlay && pendingPlay.v !== G.v) pendingPlay = null;
   el.innerHTML = idx.map((i, k) => {
     const c = hand[i]; let cls = '';
@@ -3434,6 +3436,7 @@ function pwNudgeHTML() {
 function seatHTML() {
   if (!me || G.practice || !G.pn || !G.order.includes(G.me)) return '';
   return `<section class="seat-ask"><span class="t"><b>A seat opens next round</b><span>Send it to a friend.</span></span>
+    <button class="btn sm seat-copy" id="seatCopy" type="button">${COPY_IC}Copy link</button>
     <a class="btn sm wa-btn" id="seatWa" href="${waHref(shareText(me.name, tagLink(inviteLink(), 'whatsapp')))}" target="_blank" rel="noopener" aria-label="Send the seat on WhatsApp">${WA_IC}Send</a></section>`;
 }
 // joined between rounds: you're in, here's who's here, one button
@@ -3472,16 +3475,30 @@ function overHTML() {
   const askAlerts = pushSupported() && Notification.permission === 'default' && !load('lc-push-asked');
   const rec = recorded && recorded.round === G.round ? recorded : null;
   const keep = (needsKeep() || !!(me && me.pending)) && G.order.includes(G.me);
+  const headH = head('Round ' + (G.round || 1), title, rec ? `<span class="ov-rec">${ICON.trophy}+1${rec.rank ? (rec.unranked ? ' · unranked' : ' · #' + rec.rank + (rec.week ? ' this week' : '')) : ''}</span>` : '');
+  const standH = `<div class="ov-stand"><div class="ov-th"><span>Player</span><span>Round wins</span></div>
+      ${ps.map((u) => `<div class="ov-row">${av(u, 'sm')}<b>${nm(u)}</b><span class="ov-left">${left(u)}</span><span class="ov-n">${G.wins[u] || 0}</span></div>`).join('')}</div>`;
+  const askH = pwNudgeHTML() || seatHTML();
+  const btnsH = `<div class="ov-btns"><button class="btn ov-b" id="overBoard">${ICON.rank || ''}Ranks</button><button class="btn ov-b" id="overChat">${ICON_CHAT}<span id="overChatN">Chat${unread ? ' · ' + (unread > 9 ? '9+' : unread) : ''}</span></button><button class="btn ov-b out" id="overLeave">${LV_ICON.out.replace('width="22" height="22"', 'width="18" height="18"')}Leave</button></div>`;
+  const keepH = keep && emailOn ? keepCardHTML('over', G.winner === G.me) : keep ? `<div class="keep-card" id="keepCard"><span class="t"><b>Keep @${esc(me.name)} yours</b><span>Pick a PIN so you can sign in on another phone.</span></span><button class="btn sm light" id="keepOpen">Pick a PIN</button></div>` : '';
+  const alertH = askAlerts && !keep ? `<div class="alert-ask" id="alertAsk"><span class="t"><b>Get a nudge on your turn?</b><span>Only for your turn and round results.</span></span><button class="btn sm" id="alertNo">Not now</button><button class="btn sm light" id="alertYes">Turn on</button></div>` : '';
+  // computers: two columns, so the email box and the seat link sit beside the results instead of below the fold
+  const side = askH + keepH + alertH;
+  if (isWide() && side.trim()) {
+    return `<div class="sheet over-sheet"><div class="sheet-card ov-wide" role="dialog" aria-labelledby="winT">
+    ${headH}
+    <div class="ov-cols"><div class="ov-l">${standH}${readyHTML()}${btnsH}</div><div class="ov-r">${keepH}${askH}${alertH}</div></div>
+  </div></div>`;
+  }
   return `<div class="sheet over-sheet"><div class="sheet-card" role="dialog" aria-labelledby="winT">
     <span class="grab" aria-hidden="true"></span>
-    ${head('Round ' + (G.round || 1), title, rec ? `<span class="ov-rec">${ICON.trophy}+1${rec.rank ? (rec.unranked ? ' · unranked' : ' · #' + rec.rank + (rec.week ? ' this week' : '')) : ''}</span>` : '')}
-    <div class="ov-stand"><div class="ov-th"><span>Player</span><span>Round wins</span></div>
-      ${ps.map((u) => `<div class="ov-row">${av(u, 'sm')}<b>${nm(u)}</b><span class="ov-left">${left(u)}</span><span class="ov-n">${G.wins[u] || 0}</span></div>`).join('')}</div>
-    ${pwNudgeHTML() || seatHTML()}
+    ${headH}
+    ${standH}
+    ${askH}
     ${readyHTML()}
-    <div class="ov-btns"><button class="btn ov-b" id="overBoard">${ICON.rank || ''}Ranks</button><button class="btn ov-b" id="overChat">${ICON_CHAT}<span id="overChatN">Chat${unread ? ' · ' + (unread > 9 ? '9+' : unread) : ''}</span></button><button class="btn ov-b out" id="overLeave">${LV_ICON.out.replace('width="22" height="22"', 'width="18" height="18"')}Leave</button></div>
-    ${keep && emailOn ? keepCardHTML('over', G.winner === G.me) : keep ? `<div class="keep-card" id="keepCard"><span class="t"><b>Keep @${esc(me.name)} yours</b><span>Pick a PIN so you can sign in on another phone.</span></span><button class="btn sm light" id="keepOpen">Pick a PIN</button></div>` : ''}
-    ${askAlerts && !keep ? `<div class="alert-ask" id="alertAsk"><span class="t"><b>Get a nudge on your turn?</b><span>Only for your turn and round results.</span></span><button class="btn sm" id="alertNo">Not now</button><button class="btn sm light" id="alertYes">Turn on</button></div>` : ''}
+    ${btnsH}
+    ${keepH}
+    ${alertH}
   </div></div>`;
 }
 
