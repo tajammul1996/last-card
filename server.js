@@ -842,7 +842,7 @@ function recordRound(t, game) {
     .then(async (ok) => {
       if (!ok || botWon) return; // the "+1 · #3 this week" chip is for a person's win only
       const rows = await Accounts.leaderboard('all', 1, 'week', winner);
-      io.to(t.code).emit('recorded', { code: t.code, round: s.round, winner: s.winner, rank: rows.mine ? rows.mine.rank : null, week: true, unranked: !!(rows.mine && rows.mine.unranked) });
+      io.to(t.code).emit('recorded', { code: t.code, round: s.round, winner: s.winner, rank: rows.mine ? rows.mine.rank : null, week: true });
     })
     .catch((e) => console.error('leaderboard save failed', e.message));
 }
@@ -1611,7 +1611,7 @@ io.on('connection', (socket) => {
     // who has the app open right now (signed in, connected)
     const on = new Set();
     for (const sock of io.sockets.sockets.values()) if (sock.connected && sock.data.account) on.add(sock.data.account.key);
-    const pub = (x) => x && ({ rank: x.rank, name: x.name, wins: x.wins, played: x.played, last: x.last, me: x.key === mineKey, online: on.has(x.key), ...(x.unranked ? { unranked: true } : {}) });
+    const pub = (x) => x && ({ rank: x.rank, name: x.name, wins: x.wins, played: x.played, last: x.last, me: x.key === mineKey, online: on.has(x.key) });
     ack({ ok: true, game: g, period: per, games: Accounts.GAMES, persistent: Accounts.persistent(), rows: rows.map(pub), mine: pub(rows.mine), online: on.size });
   });
 
@@ -1887,8 +1887,9 @@ async function closedInfo(code) {
   }
   if (!x || !x.at || Date.now() - x.at > CLOSED_KEEP_MS) return null;
   x.standings = Array.isArray(x.standings) ? x.standings : [];
-  const top = x.standings[0];
-  return { ago: Date.now() - x.at, reason: x.reason, rounds: x.rounds, winner: top && top.wins ? top.name : null, players: x.standings.map((p) => p.name) };
+  const top = x.standings[0], next = x.standings[1];
+  const tie = !!(top && top.wins && next && next.wins === top.wins); // a tie has no winner, whoever opened the table
+  return { ago: Date.now() - x.at, reason: x.reason, rounds: x.rounds, winner: top && top.wins && !tie ? top.name : null, tie, players: x.standings.map((p) => p.name) };
 }
 
 // ---------- closing stale tables ----------
@@ -1939,4 +1940,4 @@ process.on('SIGTERM', () => shutdown('SIGTERM'));
 process.on('SIGINT', () => shutdown('SIGINT'));
 
 const ready = Promise.all([connectStore(), Accounts.init(process.env.STORE_URL || process.env.REDIS_URL)]).then(setupPush).then(() => new Promise((r) => server.listen(PORT, () => { console.log(`Last Card ${BUILD} listening on :${PORT}`); r(); })));
-module.exports = { server, io, tables, ready, flush, _broadcast: (t) => broadcast(t) }; // _broadcast: QA scripts that set up a state by hand
+module.exports = { server, io, tables, ready, flush, _broadcast: (t) => broadcast(t), _closedInfo: (code) => closedInfo(code) }; // _broadcast: QA scripts that set up a state by hand
