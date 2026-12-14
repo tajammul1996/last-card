@@ -783,7 +783,7 @@ socket.on('connect', async () => {
   everConnected = true; heard(); connPaint();
   const r = await send('hello', { token, session, installed: isStandalone(), ...visitInfo() }, true);
   if (r.build) { if (!build) build = (window.LC_V && window.LC_V !== '__V__' ? window.LC_V : '') || r.build; noteServerBuild(r.build); } // an older saved copy of the app updates itself
-  if (r.ok) { const was = emailOn + ':' + playFirst; me = r.account || null; emailOn = !!r.emailOn; playFirst = !!r.playFirst; if (!r.sessionValid) { session = ''; store('lc-session', ''); } last = r.last || null; saveMe();
+  if (r.ok) { const was = emailOn + ':' + playFirst; me = r.account || null; emailOn = !!r.emailOn; playFirst = !!r.playFirst; emailGate = !!r.emailGate; if (!r.sessionValid) { session = ''; store('lc-session', ''); } last = r.last || null; saveMe();
     // the sign-up sheet opened before the server said whether email is on: draw it again so its fields match
     if (was !== emailOn + ':' + playFirst && !me && !$('#signin').hidden && authStep === 'name') renderAuth(); }
   if (r.ok) { connReady = true; readyWaiters.splice(0).forEach((f) => f()); }
@@ -1448,7 +1448,7 @@ async function openHome(slug, via = 'link') {
   showKnock(r.host);
 }
 function showKnock(host) {
-  keepSignInForm();
+  keepSignInForm(); noteRef(host.name); // their table is closed, but signing up from here still credits them
   show('invite'); history.replaceState(null, '', '/t/' + encodeURIComponent(host.slug));
   const body = $('#inviteBody');
   body.innerHTML = `<a class="logo" href="/" style="flex-grow:0">Last <span>Card</span></a>
@@ -1679,6 +1679,12 @@ document.addEventListener('click', (e) => {
 });
 
 let afterConfirm = null;
+// the email gate: a player with a finished game and no email adds one before their next game, then carries on
+let emailGate = false, gateInfo = null;
+function emailGateOpen(r, retry) {
+  gateInfo = { kind: r.kind || 'name', entry: r.entry || 'other', games: r.games || 0 };
+  afterConfirm = retry; openKeep('gate', null, 'email');
+}
 async function confirmFirst(retry) {
   const r = await send('emailStart', { purpose: 'confirm' }, true);
   if (!r.ok) { toast(r.error || 'Couldn’t send a code. Try again.'); return; }
@@ -1691,6 +1697,7 @@ async function createTable(from = 'home', btn) {
   if (r.busy) return false;
   if (r.ok) { clearInvite(); enterGame(r.code); return true; }
   if (r.needConfirm) { confirmFirst(() => createTable(from)); return false; }
+  if (r.needEmail) { emailGateOpen(r, () => createTable(from)); return false; }
   $('#homeErr').textContent = r.error || 'Couldn’t open your table.';
   return false;
 }
@@ -1701,6 +1708,7 @@ async function playNow(from = 'home', btn) {
   if (r.busy) return false;
   if (r.ok) { enterGame(r.code); return true; }
   if (r.needConfirm) { confirmFirst(() => playNow(from)); return false; }
+  if (r.needEmail) { emailGateOpen(r, () => playNow(from)); return false; }
   $('#pnErr').textContent = r.error || 'Couldn’t start a game. Try again.'; if (r.error) toast(r.error);
   return false;
 }
@@ -1877,6 +1885,7 @@ function showInvite(info) {
     else if (r.waiting) showWaiting(info, r.host);
     else if (r.needLogin) { me = null; openSignIn(doJoin); }
     else if (r.needConfirm) confirmFirst(doJoin);
+    else if (r.needEmail) emailGateOpen(r, doJoin);
     else if ($('#invErr')) $('#invErr').textContent = r.error || 'Couldn’t join. Try again.';
   };
   const ij = $('#invJoin'); if (ij) ij.onclick = () => needSignIn(doJoin);
@@ -1902,7 +1911,7 @@ socket.on('admitted', async (m) => {
   if (!m || m.code !== waitingFor) return;
   waitingFor = null;
   const r = await send('join', { code: m.code, via: joinVia }, true);
-  if (r.ok) { enterGame(m.code); toast(`${m.host} let you in`, 'win'); } else toast(r.error || 'Couldn’t join. Try again.');
+  if (r.ok) { enterGame(m.code); toast(`${m.host} let you in`, 'win'); } else if (r.needEmail) emailGateOpen(r, async () => { const x = await send('join', { code: m.code, via: joinVia }, true); if (x.ok) enterGame(m.code); }); else toast(r.error || 'Couldn’t join. Try again.');
 });
 socket.on('declined', (m) => {
   if (!m || m.code !== waitingFor) return;
@@ -2442,7 +2451,7 @@ function keepCardHTML(where, won) {
   if (!needsKeep() || !emailOn) return '';
   const pf = playFirst && me.protect === 'none';
   const title = won ? (pf ? `Keep @${esc(me.name)} and this win` : 'Keep this win safe') : `Keep @${esc(me.name)} yours`;
-  const line = pf ? 'Add your email so they’re yours on any phone. Names without one are freed after a week without a game.'
+  const line = emailGate && where === 'over' ? 'Add your email so they’re yours on any phone. You’ll need it before you start your next game.' : pf ? 'Add your email so they’re yours on any phone. Names without one are freed after a week without a game.'
     : won ? 'Add your email so your wins follow you to any phone.' : where === 'home' ? 'Your wins and rank are only on this phone. Add an email to sign in anywhere.' : 'Add your email so your wins follow you to any phone.';
   return `<section class="keep2" id="keep_${where}" aria-labelledby="kt_${where}"><div class="k-top">${SHIELD_IC}<div><b id="kt_${where}">${title}</b><p>${line}</p></div></div>
     <form class="k-row k-form"><input class="inp k-email" type="email" inputmode="email" autocomplete="email" maxlength="254" placeholder="you@example.com" aria-label="Your email"><button class="btn gold">Send code</button></form>
@@ -2510,42 +2519,72 @@ function openKeep(from, preset, startStep) {
   closeSheets();
   if (preset) keepInfo = preset;
   const card = $('#keepSheetCard');
+  const gate = from === 'gate' && !!gateInfo;
   const paint = (step) => {
     const nm = esc(me.name);
     card.innerHTML = `<span class="grab" aria-hidden="true"></span>
       <button class="iconbtn sheet-close" data-close="keepSheet" aria-label="Close"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" aria-hidden="true"><path d="M6 6l12 12M18 6L6 18"/></svg></button>
-      ${step === 'email' ? `<span style="color:var(--gold)">${SHIELD_IC}</span><div><h3 id="kpT" style="font-size:26px;margin:0 0 6px">${me.pending ? 'Change your email' : me.protect === 'pin' ? `Keep ${nm} safe` : `Keep @${nm} yours`}</h3><p style="margin:0;color:var(--soft);line-height:1.45">${me.protect === 'pin' ? 'Sign in on any phone with a code. Your name, wins and PIN all stay.' : `Right now @${nm} only lives on this phone. Lose the phone or clear the browser and it’s gone.`}</p></div>
+      ${step === 'email' ? `<span style="color:var(--gold)">${SHIELD_IC}</span><div><h3 id="kpT" style="font-size:26px;margin:0 0 6px">${gate ? (me.protect === 'pin' ? `Keep ${nm} safe to keep playing` : 'Add your email to keep playing') : me.pending ? 'Change your email' : me.protect === 'pin' ? `Keep ${nm} safe` : `Keep @${nm} yours`}</h3><p style="margin:0;color:var(--soft);line-height:1.45">${me.protect === 'pin' ? 'Sign in on any phone with a code. Your name, wins and PIN all stay.' : gate ? `Right now @${nm} only lives on this ${matchMedia('(pointer: fine)').matches ? 'browser' : 'phone'}. Add your email to keep it, then your game starts.` : `Right now @${nm} only lives on this phone. Lose the phone or clear the browser and it’s gone.`}</p></div>
         <div class="kstats" id="kpStats" aria-label="Your numbers"><div><b>–</b><span>Wins</span></div><div><b>–</b><span>Games</span></div><div><b>–</b><span>Rank</span></div></div>
         <form id="kpForm" style="display:flex;flex-direction:column;gap:12px"><label class="fld" for="kpEmail">Your email<input id="kpEmail" class="inp" type="email" inputmode="email" autocomplete="email" placeholder="you@example.com" maxlength="254"></label>
         <p class="err" id="kpErr" role="alert"></p><button class="btn gold block" style="min-height:54px">Send code</button>
-        <p class="note" style="text-align:center;margin:0">Only used to sign you in. Never shown to other players. Friend rewards need an email too.</p>
-        <button type="button" class="linkbtn" id="kpLater" style="align-self:center;color:var(--soft);min-height:44px">${from === 'open' ? 'Remind me tomorrow' : 'Not now'}</button></form>`
+        <p class="note" style="text-align:center;margin:0">Only used to sign you in. Never shown to other players.${gate ? '' : ' Friend rewards need an email too.'}</p>
+        ${gate ? `<div style="display:flex;justify-content:space-between;gap:12px"><button type="button" class="linkbtn" id="kpHome" style="color:var(--soft);min-height:44px">${gateInfo.entry === 'join' ? 'Not now' : 'Back to Home'}</button><button type="button" class="linkbtn" id="kpPractice" style="min-height:44px">Practice instead</button></div>`
+          : `<button type="button" class="linkbtn" id="kpLater" style="align-self:center;color:var(--soft);min-height:44px">${from === 'open' ? 'Remind me tomorrow' : 'Not now'}</button>`}</form>`
       : step === 'code' ? `<div><h3 id="kpT" style="font-size:24px;margin:0 0 6px">Check your email</h3><p style="margin:0;font-size:16px;line-height:1.45;color:var(--soft)">We sent a 6-digit code to <b style="color:var(--ink)">${esc(keepInfo.to)}</b>. It works for 10 minutes.</p></div>
         <form id="kpForm" style="display:flex;flex-direction:column;gap:12px"><label class="fld" for="kpCode">6-digit code<input id="kpCode" class="inp pin-inp" maxlength="6" inputmode="numeric" pattern="[0-9]*" autocomplete="one-time-code" placeholder="••••••"></label>
-        <p class="err" id="kpErr" role="alert"></p><button class="btn gold block" style="min-height:54px">Confirm</button><button type="button" class="linkbtn" id="kpBack" style="align-self:center">Use a different email</button></form>`
+        <p class="err" id="kpErr" role="alert"></p><button class="btn gold block" style="min-height:54px">Confirm</button>
+        <div style="display:flex;justify-content:space-between;gap:12px"><button type="button" class="linkbtn" id="kpResend" style="min-height:44px" disabled>Send a new code in 0:30</button><button type="button" class="linkbtn" id="kpBack" style="min-height:44px">Use a different email</button></div>
+        <p class="note" id="kpSpam" style="margin:0" hidden>No email yet? Check spam, or check the address is right.</p>
+        ${gate ? '<p class="note" style="margin:0;text-align:center">Your game starts as soon as the code is in.</p>' : ''}</form>`
       : step === 'pin' ? `<div class="who-big">${avatarFor(me.name.toLowerCase(), me.name, { size: 'lg' })}<div><h3 id="kpT">Keep @${nm} yours</h3><p>Pick a PIN to sign in on another phone.</p></div></div>
         <form id="kpForm" style="display:flex;flex-direction:column;gap:12px"><label class="fld" for="kpPin">Choose a 4-digit PIN<input id="kpPin" class="inp pin-inp" maxlength="4" inputmode="numeric" pattern="[0-9]*" autocomplete="new-password" type="password" placeholder="••••"></label>
         <p class="err" id="kpErr" role="alert"></p><button class="btn gold block" style="min-height:54px">Save PIN</button></form>`
       : `<span class="big-ok"><svg width="36" height="36" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="3" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M5 12.5l4.5 4.5L19 7.5"/></svg></span>
         <div style="text-align:center"><h3 id="kpT" style="font-size:26px;margin:0 0 6px">@${nm} is yours</h3><p style="margin:0;color:var(--soft);line-height:1.45">${me.protect === 'email' ? `Sign in on any phone with <b style="color:var(--ink)">${esc(keepInfo && keepInfo.to ? keepInfo.to : 'your email')}</b> and a code.${myStats && myStats.wins ? ` Your ${myStats.wins} win${myStats.wins === 1 ? '' : 's'} come with you.` : ''}` : 'Sign in on another phone with your PIN.'}</p>
         ${me.protect === 'email' ? '<p class="note" style="margin:8px 0 0">Friend rewards are on: bring a friend to earn your first badge.</p>' : ''}</div>
-        <button class="btn gold block" data-close="keepSheet" style="min-height:54px">Done</button>`}`;
+        ${afterConfirm ? '<button class="btn gold block" style="min-height:54px" disabled>Taking you there…</button>' : '<button class="btn gold block" data-close="keepSheet" style="min-height:54px">Done</button>'}`}`;
+    const cx = card.querySelector('.sheet-close');
+    if (cx && gate && step !== 'done') cx.addEventListener('click', () => { if (afterConfirm) { track('email_gate_left', { how: 'closed', entry: gateInfo.entry, kind: gateInfo.kind }); afterConfirm = null; } });
     const f = $('#kpForm'); if (!f) return;
     const err = $('#kpErr');
-    if (step === 'email') { $('#kpLater').onclick = () => { track('keep_skipped', { from }); $('#keepSheet').hidden = true; };
-      loadMyStats().then((m) => { const el = $('#kpStats'); if (!el) return; const v = [m.wins, m.played, m.rank ? '#' + m.rank : '–']; el.querySelectorAll('b').forEach((b, i) => { b.textContent = v[i]; }); if (m.wins && !me.pending && me.protect !== 'pin') $('#kpT').textContent = `Don’t lose your ${m.wins} win${m.wins === 1 ? '' : 's'}`; });
+    if (step === 'email') {
+      const left = (how) => { track('email_gate_left', { how, entry: gateInfo.entry, kind: gateInfo.kind }); afterConfirm = null; $('#keepSheet').hidden = true; };
+      $('#kpEmail').addEventListener('input', () => { if ($('#kpAsOwner')) err.textContent = ''; });
+      if (gate) { $('#kpHome').onclick = () => { left('home'); if (view !== 'invite') showHome(); }; $('#kpPractice').onclick = () => { left('practice'); showHome(); openPracticeSetup(); }; }
+      else $('#kpLater').onclick = () => { track('keep_skipped', { from }); $('#keepSheet').hidden = true; };
+      loadMyStats().then((m) => { const el = $('#kpStats'); if (!el) return; const v = [m.wins, m.played, m.rank ? '#' + m.rank : '–']; el.querySelectorAll('b').forEach((b, i) => { b.textContent = v[i]; }); if (m.wins && !gate && !me.pending && me.protect !== 'pin') $('#kpT').textContent = `Don’t lose your ${m.wins} win${m.wins === 1 ? '' : 's'}`; });
       f.onsubmit = async (e) => {
-      e.preventDefault(); const b = f.querySelector('.btn.gold');
+      e.preventDefault(); const b = f.querySelector('.btn.gold:not(#kpAsOwner)');
       const v = $('#kpEmail').value.trim(), fix = emailTypo(v);
       if (fix && f.dataset.typo !== v) { f.dataset.typo = v; err.innerHTML = `Did you mean <button type="button" class="linkbtn" id="kpFix">${esc(fix)}</button>?`; $('#kpFix').onclick = () => { $('#kpEmail').value = fix; err.textContent = ''; }; return; }
       const r = await withBusy(b, 'Sending code…', () => send('emailStart', { purpose: 'add', who: $('#kpEmail').value }, true));
       if (r.busy) return;
-      if (!r.ok) { err.textContent = r.error || 'Couldn’t send a code.'; return; }
-      keepInfo = { id: r.id, to: r.to }; paint('code');
+      if (!r.ok) {
+        err.textContent = r.error || 'Couldn’t send a code.';
+        if (r.emailTaken && r.owner) { // their email is on another name: offer that one, and say this name's wins stay here
+          err.innerHTML = `${esc(r.error)}<br><button type="button" class="btn gold block" id="kpAsOwner" style="min-height:52px;margin-top:10px">Sign in as @${esc(r.owner)}</button><span class="note" style="display:block;margin-top:8px">@${nm}’s wins stay with @${nm}. They don’t move to @${esc(r.owner)}.</span>`;
+          $('#kpAsOwner').onclick = async () => { const then = afterConfirm; afterConfirm = null; $('#keepSheet').hidden = true; track('email_gate_left', { how: 'other_name', entry: gate ? gateInfo.entry : from }); await switchUser(); openSignIn(then); authStep = 'signin'; authName = r.owner; renderAuth(); goName(r.owner, true); };
+        }
+        return;
+      }
+      keepInfo = { id: r.id, to: r.to, resend: { purpose: 'add', who: $('#kpEmail').value } }; paint('code');
     }; }
     if (step === 'code') {
       setTimeout(() => $('#kpCode').focus(), 40);
       $('#kpBack').onclick = () => paint('email');
+      // a new code after 30 s; after 45 s a hint to check spam and the address
+      const rs = $('#kpResend'), t0 = Date.now(), tick = setInterval(() => {
+        if (!document.body.contains(rs)) { clearInterval(tick); return; }
+        const left = 30 - Math.floor((Date.now() - t0) / 1000);
+        if (left > 0) rs.textContent = `Send a new code in 0:${String(left).padStart(2, '0')}`; else { rs.disabled = false; rs.textContent = 'Send a new code'; }
+        if (Date.now() - t0 > 45000) $('#kpSpam').hidden = false;
+      }, 1000);
+      rs.onclick = async () => {
+        const again = await send('emailStart', (keepInfo && keepInfo.resend) || { purpose: me.pending ? 'confirm' : 'add' }, true);
+        if (!again.ok) { err.textContent = again.error || 'Couldn’t send a new code.'; return; }
+        keepInfo.id = again.id; keepInfo.to = again.to || keepInfo.to; clearInterval(tick); toast('New code sent'); paint('code');
+      };
       $('#kpCode').oninput = (e) => { e.target.value = e.target.value.replace(/\D/g, '').slice(0, 6); if (e.target.value.length === 6) f.requestSubmit(); };
       f.onsubmit = async (e) => {
         e.preventDefault(); const b = f.querySelector('.btn.gold');

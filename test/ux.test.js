@@ -9,7 +9,7 @@ const CHROME = [process.env.CHROME_PATH, '/usr/bin/google-chrome', '/usr/bin/chr
 let chromium = null; try { ({ chromium } = require('playwright-core')); } catch (e) {}
 if (!CHROME || !chromium) { console.log('ux: skipped (needs Chrome and playwright-core)'); process.exit(0); }
 
-Object.assign(process.env, { PORT: '3988', EMAIL_TEST: '1', RATE_LIMIT: '100000', READY_DEAL_MS: '600000', HOLD_MS: '30000' });
+Object.assign(process.env, { PORT: '3988', EMAIL_TEST: '1', RATE_LIMIT: '100000', READY_DEAL_MS: '600000', HOLD_MS: '30000', EMAIL_GATE: '0' }); // the email gate has its own test; the PIN host here opens several tables
 delete process.env.REDIS_URL; delete process.env.STORE_URL; delete process.env.POSTHOG_KEY;
 const S = require('../server.js');
 const Accounts = require('../accounts.js');
@@ -113,6 +113,8 @@ async function takeTurn(pg) { // play a card if one fits (picking a colour for a
       let checked = false, theirH = 0;
       for (let i = 0; i < 600 && !checked; i++) {
         if (await pg.evaluate(() => !!document.querySelector('#gMain.theirs'))) {
+          // the turn box can be mid-redraw for a frame under load: read it once it has text
+          await until(() => pg.evaluate(() => ((document.querySelector('#turnBox') || {}).textContent || '').trim().length > 0), 2000, 'turn box drawn');
           const t = await pg.textContent('#turnBox');
           assert(/uxmate is playing/.test(t) && /You’re next/.test(t), 'turn box says who is playing and where you are: ' + t);
           assert(await pg.$('#turnBox .t2-who-av .av'), 'with their avatar');

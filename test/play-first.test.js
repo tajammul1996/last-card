@@ -1,7 +1,7 @@
 // Play first: with email on, a new player starts with just a username, plays Play now or a friend's table,
-// and adds the email after a game. It's on Ranks straight away (a name without an email is still a player), but until it
-// has an email it earns no rewards and gives its inviter
-// no credit; it's freed after a week without a game (and the old phone's sign-in stops working); a phone and a
+// and adds the email after a game. It's on Ranks straight away (a name without an email is still a player), and its
+// first finished game counts for whoever brought it (email or not); until it has an email it collects no rewards of its
+// own; it's freed after a week without a game (and the old phone's sign-in stops working); a phone and a
 // network can only make a few names. Older username-only names keep their place on Ranks. PLAY_FIRST=0 switches it off.
 Object.assign(process.env, { PORT: '3968', RATE_LIMIT: '100000', EMAIL_TEST: '1', QUICK_WAIT_MS: '300', QUICK_COUNT_MS: '200', BOT_SPEED: '0.02', READY_DEAL_MS: '300', POSTHOG_KEY: 'phc_test', ANALYTICS_MEMORY: '1', GUEST_HOLD_MS: '1500' });
 delete process.env.REDIS_URL; delete process.env.STORE_URL; delete process.env.PLAY_FIRST;
@@ -69,22 +69,23 @@ async function winNow(c) {
   assert(lb.mine && lb.mine.name === 'pf_amy' && lb.mine.rank >= 1, 'your row is your real place: ' + JSON.stringify(lb.mine));
   const wk = await amy.call('leaderboard', { game: 'all', period: 'week' });
   assert(wk.rows.some((x) => x.name === 'pf_amy' && x.wins === 1), 'on the weekly board too');
+  await until(() => host.counted.length === 1, 3000, 'inviter told the friend counted');
   let fr = await Accounts.myFriends('pf_host');
-  assert(fr.n === 0, 'the inviter gets no credit yet: ' + fr.n);
-  ok('plays and wins, shows on Ranks, the inviter waits');
+  assert(fr.n === 1, 'the friend counts after their first game, no email needed: ' + fr.n);
+  ok('plays and wins, shows on Ranks, counts for the inviter');
 
-  // 3. they add an email: on Ranks with the win they already had, and the inviter's friend counts
+  // 3. they add an email: on Ranks with the win they already had, and the friend isn't counted twice
   const es = await amy.call('emailStart', { purpose: 'add', who: 'amy@example.com' });
   assert(es.ok, 'email add started: ' + JSON.stringify(es));
   const ev2 = await amy.call('emailVerify', { id: es.id, code: codeFor('amy@example.com') });
   assert(ev2.ok && ev2.added, 'email added');
-  await until(() => host.counted.length === 1, 3000, 'inviter told the friend counted');
+  await sleep(200);
   fr = await Accounts.myFriends('pf_host');
-  assert(fr.n === 1, 'the friend counts now: ' + fr.n);
+  assert(fr.n === 1 && host.counted.length === 1, 'still one friend: ' + fr.n);
   lb = await amy.call('leaderboard', { game: 'all', period: 'all' });
   const row = lb.rows.find((x) => x.name === 'pf_amy');
   assert(row && row.wins === 1, 'still on Ranks with the same win, no double count: ' + JSON.stringify(row));
-  ok('adding an email keeps the win and credits the inviter');
+  ok('adding an email keeps the win and doesn’t count the friend twice');
 
   // 4. a play-first name left without a game is freed: someone else can take it, the old phone is signed out
   const bob = await guest('pf_bob');

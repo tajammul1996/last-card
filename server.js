@@ -848,21 +848,29 @@ function recordRound(t, game) {
 }
 
 // ---------- friend rewards: count a brought friend after their first finished game ----------
-const refDone = new Set(); // accounts already checked: no inviter, or already counted
+// A friend counts after their first finished game, email or not; the inviter collects once they have an email.
+const refDone = new Set(); // accounts settled for good: no inviter, or already counted (never "not yet")
+async function creditOne(k, onlyIfPlayed) {
+  const res = await Accounts.creditRef(k, { onlyIfPlayed });
+  if (res !== false) refDone.add(k); // false = may count later (an email added before any finished game): keep checking
+  if (!res) return null;
+  refreshPerks(res.ref);
+  const socks = socketsOf(res.ref);
+  for (const sk of socks) sk.emit('friendCounted', { friend: res.friend, n: res.n, level: res.level, email: res.email });
+  if (!socks.length) sendPush(res.ref, res.level
+    ? { title: `You’re a ${res.level.name}`, body: `${res.friend} finished their first game. You’ve brought ${res.n} friend${res.n === 1 ? '' : 's'} and unlocked a new card back.`, tag: 'lc-reward' }
+    : { title: `${res.friend} finished their first game`, body: `That’s ${res.n} friends you’ve brought to Last Card.`, tag: 'lc-reward' });
+  if (!ADMINS.has(res.ref)) {
+    Analytics.capture(res.ref, 'friend_counted', { friends: res.n, level: res.level ? res.level.id : null, inviter_has_email: res.email, app_version: BUILD });
+    // a new level means new powers at the next deal (collected now if the inviter has an email, else once they add one)
+    if (res.level && POWERS_BY_LVL[res.level.id]) Analytics.capture(res.ref, 'power_granted', { level: res.level.id, powers: POWERS_BY_LVL[res.level.id], friends: res.n, collected: res.email, app_version: BUILD });
+  }
+  return res;
+}
 function creditFriends(keys, onlyIfPlayed) {
   for (const k of keys) {
     if (refDone.has(k)) continue;
-    Accounts.creditRef(k, { onlyIfPlayed }).then((res) => {
-      refDone.add(k);
-      if (!res) return;
-      refreshPerks(res.ref);
-      const socks = socketsOf(res.ref);
-      for (const sk of socks) sk.emit('friendCounted', { friend: res.friend, n: res.n, level: res.level, email: res.email });
-      if (!socks.length) sendPush(res.ref, res.level
-        ? { title: `You’re a ${res.level.name}`, body: `${res.friend} finished their first game. You’ve brought ${res.n} friend${res.n === 1 ? '' : 's'} and unlocked a new card back.`, tag: 'lc-reward' }
-        : { title: `${res.friend} finished their first game`, body: `That’s ${res.n} friends you’ve brought to Last Card.`, tag: 'lc-reward' });
-      if (!ADMINS.has(res.ref)) Analytics.capture(res.ref, 'friend_counted', { friends: res.n, level: res.level ? res.level.id : null, app_version: BUILD });
-    }).catch((e) => console.error('credit friend', e.message));
+    creditOne(k, onlyIfPlayed).catch((e) => console.error('credit friend', e.message));
   }
 }
 // powers at the deal, from each player's level (rewards need an email, so lvl is only set when they have one)
@@ -978,6 +986,22 @@ io.on('connection', (socket) => {
     ack({ ok: false, needConfirm: true, to: a.pending, error: 'Confirm your email to play. We’ll send you a code.' });
     return false;
   };
+  // the email gate: a player without a confirmed email (a play-first name or an older PIN account) who has finished
+  // a game adds one before starting their next game (Play now, their own table, a new seat at someone's table).
+  // Never between rounds or back to their own seat, so a table never waits on one inbox. EMAIL_GATE=0 switches it off.
+  const needEmail = async (ack, entry) => {
+    const a = socket.data.account;
+    if (!a || process.env.EMAIL_GATE === '0' || !Accounts.emailOn() || isAdmin(socket) || isTester(socket)) return true;
+    const info = await Accounts.accountInfo(a.key).catch(() => null);
+    if (!info || info.protect === 'email') { if (info) a.protect = 'email'; return true; }
+    const games = await Accounts.playedCount(a.key).catch(() => 0);
+    if (games < 1) return true;
+    const kind = info.protect === 'pin' ? 'pin' : 'name';
+    socket.data.gate = { entry, kind, at: Date.now() };
+    track('email_gate_shown', { entry, kind, games });
+    ack({ ok: false, needEmail: true, kind, games, entry, error: 'Add your email to keep playing.' });
+    return false;
+  };
   const peek = (t) => {
     const host = t.players.get(t.s.host);
     return {
@@ -1017,7 +1041,7 @@ io.on('connection', (socket) => {
     noteTester(socket.data.account);
     await noteVisit({ attr, landing, recovery });
     if (socket.data.account) { Accounts.markActive(socket.data.account.key).catch(() => {}); Accounts.addDevice(token, socket.data.account.key).catch(() => {}); }
-    ack({ ok: true, build: BUILD, account: socket.data.account ? { name: socket.data.account.name, key: socket.data.account.key, slug: Accounts.slugOf(socket.data.account.key), protect: socket.data.account.protect || 'pin', pending: socket.data.account.pending || null, admin: isAdmin(socket), tester: isTester(socket) } : null, emailOn: Accounts.emailOn(), playFirst: playFirstOn(), sessionValid: !session || !!socket.data.account, last: lastFor(), analytics: Analytics.clientConfig(token) });
+    ack({ ok: true, build: BUILD, account: socket.data.account ? { name: socket.data.account.name, key: socket.data.account.key, slug: Accounts.slugOf(socket.data.account.key), protect: socket.data.account.protect || 'pin', pending: socket.data.account.pending || null, admin: isAdmin(socket), tester: isTester(socket) } : null, emailOn: Accounts.emailOn(), playFirst: playFirstOn(), emailGate: process.env.EMAIL_GATE !== '0' && Accounts.emailOn(), sessionValid: !session || !!socket.data.account, last: lastFor(), analytics: Analytics.clientConfig(token) });
   });
 
   on('login', async ({ name, pin, mode, known, ref }, ack) => {
@@ -1075,6 +1099,8 @@ io.on('connection', (socket) => {
     if (r.added) {
       const k = socket.data.account.key;
       socket.data.account.protect = 'email'; socket.data.account.pending = null; refreshPerks(k); track('email_added', {});
+      const g = socket.data.gate; socket.data.gate = null;
+      if (g) track('email_gate_passed', { entry: g.entry, kind: g.kind, seconds: Math.round((Date.now() - g.at) / 1000) });
       refDone.delete(k); creditFriends([k], true);
       return ack(r);
     }
@@ -1373,9 +1399,11 @@ io.on('connection', (socket) => {
     detach(socket); ack({ ok: true });
   });
 
-  on('create', ({ from, hadInvite }, ack) => {
+  on('create', async ({ from, hadInvite }, ack) => {
     if (!socket.data.token) return ack({ ok: false, error: 'Not ready yet. Try again.' });
     if (!needAccount(ack) || !needConfirmed(ack)) return;
+    const homeOpen = homes.get(socket.data.account.key), back = homeOpen && tables.get(homeOpen);
+    if (!(back && [...back.players.values()].some((p) => p.account === socket.data.account.key)) && !(await needEmail(ack, 'own_table'))) return;
     if (tables.size >= MAX_TABLES) return ack({ ok: false, error: 'The server is full right now. Try again later.' });
     const akey = socket.data.account.key;
     // you have one table: if it's still open, go back to it (sitting down again if you'd left)
@@ -1413,7 +1441,7 @@ io.on('connection', (socket) => {
     if (!t) return ack({ ok: false, error: `No table with code ${code}. It may have ended. Ask for a new link.` });
     const mine = findSeat(t);
     if (mine) { adoptSeat(t, mine); attach(socket, t, mine); track('table_joined', { via: 'rejoin', as: t.s.order.includes(mine.id) || t.s.status === 'lobby' ? 'player' : 'watcher', table_status: t.s.status }); return ack({ ok: true, code }); }
-    if (!needConfirmed(ack)) return;
+    if (!needConfirmed(ack) || !(await needEmail(ack, 'join'))) return;
     if (t.players.size >= MAX_PLAYERS) return ack({ ok: false, error: 'That table is full (10 players).' });
     const akey = socket.data.account.key;
     if (t.s.settings && t.s.settings.approve && !(t.allowed && t.allowed.has(akey))) {
@@ -1442,12 +1470,13 @@ io.on('connection', (socket) => {
   });
 
   // Play now: sit at a table that is still filling, or start one. Seats left empty after QUICK_WAIT_MS go to computer players.
-  on('playNow', (_, ack) => {
+  on('playNow', async (_, ack) => {
     if (!socket.data.token) return ack({ ok: false, error: 'Not ready yet. Try again.' });
     if (!needAccount(ack) || !needConfirmed(ack)) return;
     const akey = socket.data.account.key;
     const old = ctx();
     if (old && old.t.pn && old.s.status === 'lobby') return ack({ ok: true, code: old.t.code });
+    if (!(await needEmail(ack, 'play_now'))) return;
     if (old && old.s.status === 'lobby') removePlayer(old.t, old.me);
     let t = [...tables.values()].find((x) => x.pn && x.quick && !x.quick.startAt && x.s.status === 'lobby' && humans(x).length < QUICK_SEATS && !humans(x).some((p) => p.account === akey));
     const id = rid(6);
@@ -1547,6 +1576,18 @@ io.on('connection', (socket) => {
       const list = await Accounts.newPlayers(d);
       ack({ ok: true, days: d, now: Date.now(), list: list.filter((x) => !ADMINS.has(Accounts.keyOf(x.name))) });
     } catch (e) { console.error('adminNewPlayers:', e.message); ack({ ok: false, error: 'Couldn’t load new players. Try again.' }); }
+  });
+  // friends brought who finished a game but never counted (the old "friend needs an email" rule): list, then count
+  on('adminFriendBackfill', async ({ apply } = {}, ack) => {
+    if (!isAdmin(socket)) return ack({ ok: false, error: 'Not allowed.' });
+    try {
+      const list = await Accounts.stuckFriends(), counted = [];
+      if (apply) {
+        for (const x of list) { refDone.delete(x.friend); const res = await creditOne(x.friend, true); if (res) counted.push({ friend: x.friend, inviter: res.ref, n: res.n, level: res.level ? res.level.id : null }); }
+        console.log('friend backfill:', JSON.stringify(counted));
+      }
+      ack({ ok: true, list: apply ? await Accounts.stuckFriends() : list, counted });
+    } catch (e) { console.error('adminFriendBackfill:', e.message); ack({ ok: false, error: 'Backfill failed. Try again.' }); }
   });
   on('adminTesters', async (_, ack) => {
     if (!isAdmin(socket)) return ack({ ok: false, error: 'Not allowed.' });

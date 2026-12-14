@@ -147,17 +147,17 @@ async function playRound(host, players) {
   const inv = await host.call('inviters');
   assert(inv.ok && inv.rows.length === 2 && inv.rows.every((x) => x.n === 1) && inv.mine && inv.mine.n === 1, 'inviters: ' + JSON.stringify(inv));
 
-  // a friend who finished a game before confirming counts once they confirm (and not before)
+  // a friend who finished a game before confirming counts right away (Dec 14 2026: no email needed), and confirming later doesn't count twice
   await Accounts._legacy('su_late', { pendingEmail: 'late@x.com', ref: 'su_ben', refAt: Date.now() });
   const late = phone(); await late.ready; await late.call('login', { name: 'su_late', pin: '1234', mode: 'back' });
   await Accounts.creditRef(Accounts.keyOf('su_late')); // as if a round just finished
-  assert((await ben.call('myFriends')).n === 0, 'not counted while unconfirmed');
+  assert((await ben.call('myFriends')).n === 1, 'counted after the finished game, email or not');
   const lc = await late.call('emailVerify', { id: (await late.call('emailStart', { purpose: 'confirm' })).id, code: lastCode('late@x.com') });
   assert(lc.ok && lc.added, 'late confirmed'); await sleep(150);
   const fb = await ben.call('myFriends');
-  assert(fb.n === 1 && ben.events.some((e) => e.friend === 'su_late'), 'counted once confirmed, ben told: ' + JSON.stringify(fb));
+  assert(fb.n === 1, 'confirming later doesn’t count again: ' + JSON.stringify(fb));
 
   // admin list shows who brought them
-  console.log('signup + friend rewards: email first, held names, typo-proof checks, invited confirm the code before sitting down, no username-only accounts, old unconfirmed accounts confirm before playing, friends count once confirmed, referrals by sharer or host, same phone skipped, counted once after a game, levels, backs, inviters: ok');
+  console.log('signup + friend rewards: email first, held names, typo-proof checks, invited confirm the code before sitting down, no username-only accounts, old unconfirmed accounts confirm before playing, friends count after a finished game, email or not, referrals by sharer or host, same phone skipped, counted once after a game, levels, backs, inviters: ok');
   process.exit(0);
 })().catch((e) => { console.error('signup test FAILED:', e.message); process.exit(1); });
