@@ -1448,7 +1448,7 @@ async function openHome(slug, via = 'link') {
   showKnock(r.host);
 }
 function showKnock(host) {
-  keepSignInForm();
+  keepSignInForm(); noteRef(host.name); // their table is closed, but signing up from here still credits them
   show('invite'); history.replaceState(null, '', '/t/' + encodeURIComponent(host.slug));
   const body = $('#inviteBody');
   body.innerHTML = `<a class="logo" href="/" style="flex-grow:0">Last <span>Card</span></a>

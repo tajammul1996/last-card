@@ -848,21 +848,29 @@ function recordRound(t, game) {
 }
 
 // ---------- friend rewards: count a brought friend after their first finished game ----------
-const refDone = new Set(); // accounts already checked: no inviter, or already counted
+// A friend counts after their first finished game, email or not; the inviter collects once they have an email.
+const refDone = new Set(); // accounts settled for good: no inviter, or already counted (never "not yet")
+async function creditOne(k, onlyIfPlayed) {
+  const res = await Accounts.creditRef(k, { onlyIfPlayed });
+  if (res !== false) refDone.add(k); // false = may count later (an email added before any finished game): keep checking
+  if (!res) return null;
+  refreshPerks(res.ref);
+  const socks = socketsOf(res.ref);
+  for (const sk of socks) sk.emit('friendCounted', { friend: res.friend, n: res.n, level: res.level, email: res.email });
+  if (!socks.length) sendPush(res.ref, res.level
+    ? { title: `You’re a ${res.level.name}`, body: `${res.friend} finished their first game. You’ve brought ${res.n} friend${res.n === 1 ? '' : 's'} and unlocked a new card back.`, tag: 'lc-reward' }
+    : { title: `${res.friend} finished their first game`, body: `That’s ${res.n} friends you’ve brought to Last Card.`, tag: 'lc-reward' });
+  if (!ADMINS.has(res.ref)) {
+    Analytics.capture(res.ref, 'friend_counted', { friends: res.n, level: res.level ? res.level.id : null, inviter_has_email: res.email, app_version: BUILD });
+    // a new level means new powers at the next deal (collected now if the inviter has an email, else once they add one)
+    if (res.level && POWERS_BY_LVL[res.level.id]) Analytics.capture(res.ref, 'power_granted', { level: res.level.id, powers: POWERS_BY_LVL[res.level.id], friends: res.n, collected: res.email, app_version: BUILD });
+  }
+  return res;
+}
 function creditFriends(keys, onlyIfPlayed) {
   for (const k of keys) {
     if (refDone.has(k)) continue;
-    Accounts.creditRef(k, { onlyIfPlayed }).then((res) => {
-      refDone.add(k);
-      if (!res) return;
-      refreshPerks(res.ref);
-      const socks = socketsOf(res.ref);
-      for (const sk of socks) sk.emit('friendCounted', { friend: res.friend, n: res.n, level: res.level, email: res.email });
-      if (!socks.length) sendPush(res.ref, res.level
-        ? { title: `You’re a ${res.level.name}`, body: `${res.friend} finished their first game. You’ve brought ${res.n} friend${res.n === 1 ? '' : 's'} and unlocked a new card back.`, tag: 'lc-reward' }
-        : { title: `${res.friend} finished their first game`, body: `That’s ${res.n} friends you’ve brought to Last Card.`, tag: 'lc-reward' });
-      if (!ADMINS.has(res.ref)) Analytics.capture(res.ref, 'friend_counted', { friends: res.n, level: res.level ? res.level.id : null, app_version: BUILD });
-    }).catch((e) => console.error('credit friend', e.message));
+    creditOne(k, onlyIfPlayed).catch((e) => console.error('credit friend', e.message));
   }
 }
 // powers at the deal, from each player's level (rewards need an email, so lvl is only set when they have one)
@@ -1547,6 +1555,18 @@ io.on('connection', (socket) => {
       const list = await Accounts.newPlayers(d);
       ack({ ok: true, days: d, now: Date.now(), list: list.filter((x) => !ADMINS.has(Accounts.keyOf(x.name))) });
     } catch (e) { console.error('adminNewPlayers:', e.message); ack({ ok: false, error: 'Couldn’t load new players. Try again.' }); }
+  });
+  // friends brought who finished a game but never counted (the old "friend needs an email" rule): list, then count
+  on('adminFriendBackfill', async ({ apply } = {}, ack) => {
+    if (!isAdmin(socket)) return ack({ ok: false, error: 'Not allowed.' });
+    try {
+      const list = await Accounts.stuckFriends(), counted = [];
+      if (apply) {
+        for (const x of list) { refDone.delete(x.friend); const res = await creditOne(x.friend, true); if (res) counted.push({ friend: x.friend, inviter: res.ref, n: res.n, level: res.level ? res.level.id : null }); }
+        console.log('friend backfill:', JSON.stringify(counted));
+      }
+      ack({ ok: true, list: apply ? await Accounts.stuckFriends() : list, counted });
+    } catch (e) { console.error('adminFriendBackfill:', e.message); ack({ ok: false, error: 'Backfill failed. Try again.' }); }
   });
   on('adminTesters', async (_, ack) => {
     if (!isAdmin(socket)) return ack({ ok: false, error: 'Not allowed.' });

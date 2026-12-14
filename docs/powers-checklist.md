@@ -5,7 +5,7 @@ The spec the tests check against. Taken from the design boards (Powers page, Q1 
 
 ## Who has what
 
-| Friends brought (email confirmed) | Level | Card back | Powers at the deal | Uses per round |
+| Friends brought (each counts after their first finished game) | Level | Card back | Powers at the deal | Uses per round |
 |---|---|---|---|---|
 | 0 | none | Classic | none | 0 |
 | 1 | Dealer | Midnight | Swap | 1 |
@@ -13,7 +13,10 @@ The spec the tests check against. Taken from the design boards (Powers page, Q1 
 | 10 | Legend | Gold | Swap, Shield, Wild | 1 |
 | 50 | Hall of Fame | Holo | Swap, Shield, Wild + Double | 2 |
 
-- No confirmed email: no level, no powers, Classic back. Friends still count; the rewards unlock once the email is confirmed.
+- A brought friend counts once, after their first finished game, whether or not they have an email (changed Dec 14 2026: play-first friends rarely add one, so almost nobody was counted).
+- Who brought them comes from the server's own record of the link their phone opened (table link, personal link even when the table is closed), then the page's link details. A friend made on the inviter's own phone doesn't count.
+- Inviter with no confirmed email: friends still count, but no level, no powers, Classic back until they confirm one.
+- Ranks → Inviters lists everyone with at least one counted friend.
 - Powers are handed out when the cards are dealt. A level reached mid-round arrives at the next deal.
 - Computer players with a Dealer badge have Swap and use it now and then.
 
@@ -51,7 +54,8 @@ The spec the tests check against. Taken from the design boards (Powers page, Q1 
 | Two friends counted together | Two sheets, one after the other, never lost |
 | Inviter has no confirmed email | The sheet says "Confirm your email to collect it" |
 | Inviter's app is closed | A push alert; the Home card and You tab show the new level next open |
-| Friend finished a game before confirming their email | Counted when the friend confirms, not before |
+| Friend finished a game without an email | Counted then; adding an email later doesn't count them again |
+| Friend added an email before their first game | Counted when that first game finishes |
 
 ## Invited sign-up (required email)
 

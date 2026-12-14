@@ -51,7 +51,8 @@ async function init(url) {
 // Display names never change, so keep them in memory: the leaderboard then needs no per-player reads.
 const names = new Map(); // account key -> display name
 // a name made with "play first" (just a username, no email yet): it's on Ranks like everyone,
-// but gets no rewards or inviter credit until it has an email, and is freed after a week without a game
+// counts for whoever brought it after its first finished game, collects no rewards of its own until it has an email,
+// and is freed after a week without a game
 const isGuest = (a) => !!(a && a.guest && !a.email && !a.hash && !a.tester);
 function noteName(k, v) {
   if (!v || !v.name || !k.startsWith('lc:acct:')) return;
@@ -240,7 +241,7 @@ async function login(rawName, pin, mode, { playFirst, ref, token } = {}) {
     // and is freed after a week without a game. aid ties this phone's session to this account and no later one.
     const fresh = playFirst ? { name, created: Date.now(), guest: true, aid: crypto.randomBytes(6).toString('hex') } : { name, created: Date.now() };
     if (!(await set(K.acct(key), fresh, { nx: true }))) return { ok: false, taken: true, error: `@${name} is taken. Pick another.`, suggestions: await suggestNames(name) };
-    if (playFirst && ref) { await attachRef(fresh, key, ref, token); if (fresh.ref || fresh.refSkip) await set(K.acct(key), fresh); } // who brought them: counted once they add an email
+    if (playFirst) { await attachRef(fresh, key, ref, token); if (fresh.ref || fresh.refSkip) await set(K.acct(key), fresh); } // who brought them: counted once they add an email
     noteJoined(key, fresh.created);
     return newSession(key, fresh, true);
   }
@@ -638,10 +639,12 @@ async function newPlayers(days = 7, limit = 500) {
 }
 
 // ---------- friend rewards ----------
-// A new account remembers who brought it (whoever shared the link, else the table's host). It counts for them
-// once, when the new player finishes a game. Counts unlock a badge and a card back at 1, 3, 10 and 50.
-// Rewards show only on accounts with an email. Phones are remembered (hashed) so an account made on the
-// inviter's own phone doesn't count.
+// A new account remembers who brought it: first from the server's own record of the link this phone opened
+// (see setInvite), else whoever shared the link, else the table's host. It counts for them once, when the new
+// player finishes their first game, email or not (Dec 14 2026: play-first friends rarely add one, so requiring it
+// meant almost no friend ever counted). Counts unlock a badge and a card back at 1, 3, 10 and 50.
+// The inviter collects (level, powers, backs) only once they have an email. Phones are remembered (hashed) so an
+// account made on the inviter's own phone doesn't count.
 const LEVELS = [
   { n: 1, id: 'dealer', name: 'Dealer', back: 'midnight' }, { n: 3, id: 'boss', name: 'Table Boss', back: 'sunset' },
   { n: 10, id: 'legend', name: 'Legend', back: 'gold' }, { n: 50, id: 'fame', name: 'Hall of Fame', back: 'holo' },
@@ -662,8 +665,11 @@ async function onDevice(token, key) {
   const s0 = mem.kv.get(devKey(token)); return !!(s0 && s0.has && s0.has(key));
 }
 async function attachRef(acct, newKey, ref, token) {
-  if (!ref || typeof ref !== 'object') return;
-  for (const raw of [ref.by, ref.host]) {
+  if (!ref || typeof ref !== 'object') ref = {};
+  // the server's record comes first: the page's ?by= name can be typed by anyone, and a personal link opened
+  // while its owner's table is closed never saves one on the page at all
+  const inv = await getInvite(token).catch(() => null);
+  for (const raw of [inv && inv.key, ref.by, ref.host]) {
     const k = raw && keyOf(cleanName(String(raw).replace(/^@/, '').slice(0, 30)));
     const by = k && k !== newKey ? await get(K.acct(k)) : null;
     if (!by || by.tester) continue;
@@ -684,19 +690,46 @@ async function getInvite(token) {
   const x = token ? await get(invKey(token)) : null;
   return x && typeof x.key === 'string' && Number(x.at) > Date.now() - INVITE_TTL * 1000 ? x : null;
 }
-/** A player finished a game: if someone brought them and it hasn't counted yet, count it now. */
+/**
+ * A player finished a game: if someone brought them and it hasn't counted yet, count it now.
+ * Returns the count for the inviter, null when there's nothing to count now or ever (no inviter, already counted),
+ * or false when it may count later (onlyIfPlayed and no finished game yet), so callers don't stop checking.
+ */
 async function creditRef(key, { onlyIfPlayed } = {}) {
   const a = await get(K.acct(key));
   if (!a || !a.ref || a.refDone) return null;
-  if (onlyIfPlayed && !a.refPlayed) return null;
-  // a friend counts once they've finished a game AND confirmed their email (no farming with made-up emails)
-  if (!a.email && !a.tester) { if (!a.refPlayed) { a.refPlayed = Date.now(); await set(K.acct(key), a); } return null; }
-  a.refDone = Date.now(); await set(K.acct(key), a);
+  if (onlyIfPlayed && !a.refPlayed && !(await playedCount(key))) return false;
+  // once per friend, even when two rounds end at the same moment: whoever sets this key first counts it
+  // (keyed by when the account was made, so a freed play-first name taken by someone new can still count)
+  if (!(await set('lc:refcounted:' + key + ':' + (Number(a.created) || 0), Date.now(), { nx: true }))) return null;
+  a.refDone = Date.now(); a.refPlayed = a.refPlayed || a.refDone; await set(K.acct(key), a);
   // the new total comes back from the increment itself: two friends finishing the same game get 1 and 2, not 2 and 2
   const n = Math.round(Number(await zincr(K_BROUGHT, a.ref, 1)));
   const lv = LEVELS.find((x) => x.n === n) || null;
   const inv = await get(K.acct(a.ref));
   return { ref: a.ref, friend: a.name, n, level: lv, email: !!(inv && hasMail(inv)) };
+}
+/** Admin backfill: friends brought by someone, with a finished game, who never counted (e.g. under the old email rule). */
+async function stuckFriends() {
+  const out = [];
+  const check = async (key, a) => {
+    if (!a || !a.ref || a.refDone || a.tester) return;
+    const games = await playedCount(key);
+    if (!games && !a.refPlayed) return;
+    const by = await get(K.acct(a.ref));
+    if (!by || by.tester) return;
+    out.push({ friend: key, name: a.name || key, inviter: a.ref, games });
+  };
+  if (r) {
+    for await (const k of r.scanIterator({ MATCH: 'lc:acct:*', COUNT: 500 })) {
+      const keys = Array.isArray(k) ? k : [k];
+      const vals = await r.mGet(keys);
+      for (let i = 0; i < keys.length; i++) { let a = null; try { a = vals[i] && JSON.parse(vals[i]); } catch (e) {} await check(keys[i].slice(8), a); }
+    }
+  } else {
+    for (const [k, e] of [...mem.kv]) if (k.startsWith('lc:acct:') && (!e.exp || e.exp > Date.now())) await check(k.slice(8), e.v);
+  }
+  return out.sort((x, y) => x.inviter.localeCompare(y.inviter) || x.friend.localeCompare(y.friend));
 }
 // Test players (made from Admin → Players) count as the friends the admin picked (0, 1, 3, 10 or 50; 50 by default)
 // and as having a confirmed email, unless made with "no email" to try the add-your-email path.
@@ -818,4 +851,4 @@ async function close() { if (r) { try { await flushChat(); await r.quit(); } cat
 // tests: an account as older versions made it (PIN 1234), with any extra fields (pendingEmail, ref, …)
 async function _legacy(name, extra = {}) { const salt = 'testsalt'; await set(K.acct(keyOf(name)), { name, salt, hash: await hashPin('1234', salt), created: Date.now(), ...extra }); }
 
-module.exports = { liveAcct, GUEST_HOLD_MS, _legacy, emailStart, emailVerify, setPinOnce, accountInfo, emailOn: () => Mailer.enabled(), slugOf, findBySlug, nameOfKey, noteMates, mates, isMate, init, login, checkName, fromSession, logout, recordResult, leaderboard, keyOf, persistent, close, savePush, pushSubs, dropPush, meta, setMeta, logChat, chatLog, allowPinReset, setNewPin, fbCreate, fbGet, fbList, fbUpdate, fbTodo, FB_STATUS, bumpStat, markActive, stats, newPlayers, signupStart, addDevice, creditRef, playedCount, setInvite, getInvite, perksOf, setBack, myFriends, inviters, formOf, noteForm, testers, makeTester, dropTester, LEVELS, GAMES };
+module.exports = { liveAcct, GUEST_HOLD_MS, _legacy, emailStart, emailVerify, setPinOnce, accountInfo, emailOn: () => Mailer.enabled(), slugOf, findBySlug, nameOfKey, noteMates, mates, isMate, init, login, checkName, fromSession, logout, recordResult, leaderboard, keyOf, persistent, close, savePush, pushSubs, dropPush, meta, setMeta, logChat, chatLog, allowPinReset, setNewPin, fbCreate, fbGet, fbList, fbUpdate, fbTodo, FB_STATUS, bumpStat, markActive, stats, newPlayers, signupStart, addDevice, creditRef, stuckFriends, playedCount, setInvite, getInvite, perksOf, setBack, myFriends, inviters, formOf, noteForm, testers, makeTester, dropTester, LEVELS, GAMES };
