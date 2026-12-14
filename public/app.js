@@ -6,6 +6,19 @@ const $$ = (s) => [...document.querySelectorAll(s)];
 const esc = (s) => String(s == null ? '' : s).replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
 function store(k, v) { try { localStorage.setItem(k, v); } catch (e) {} }
 function load(k) { try { return localStorage.getItem(k) || ''; } catch (e) { return ''; } }
+// Chrome 83 and older throw "Partial keyframes are not supported" unless every keyframe lists the same properties.
+// There (only there), such an animation becomes one with no effect and the same timing, so what waits on it still runs.
+const oldChrome = ((navigator.userAgent.match(/Chrome\/(\d+)/) || [])[1] | 0) > 0 && ((navigator.userAgent.match(/Chrome\/(\d+)/) || [])[1] | 0) < 84;
+if (oldChrome && window.Element && Element.prototype.animate && !Element.prototype.animate.lcSafe) {
+  const orig = Element.prototype.animate;
+  const safe = function (frames, opts) {
+    try { return orig.call(this, frames, opts); } catch (e) {
+      const o = typeof opts === 'number' ? { duration: opts } : opts || {};
+      return orig.call(this, [{}, {}], { duration: +o.duration || 0, delay: +o.delay || 0 });
+    }
+  };
+  safe.lcSafe = true; Element.prototype.animate = safe;
+}
 const ICON = {
   back: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M15 18l-6-6 6-6"/></svg>',
   share: '<svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="18" cy="5" r="3"/><circle cx="6" cy="12" r="3"/><circle cx="18" cy="19" r="3"/><path d="M8.6 13.5l6.8 4M15.4 6.5l-6.8 4"/></svg>',
@@ -66,7 +79,7 @@ const Snd = {
     } catch (e) {}
   },
 };
-document.addEventListener('pointerdown', () => Snd.unlock(), { passive: true });
+document.addEventListener('pointerdown', () => { if (Snd.on) Snd.unlock(); }, { passive: true }); // making the audio context costs ~50 ms on a slow phone: only when sound is on
 function confetti(n) {
   if (matchMedia('(prefers-reduced-motion: reduce)').matches) return;
   const cols = ['var(--red)', 'var(--yellow)', 'var(--green)', 'var(--blue)', 'var(--gold)'];
@@ -170,7 +183,11 @@ function toast(msg, kind, html) {
   if (html) el.innerHTML = html; else el.textContent = msg;
   const box = $('#toasts'); toastSpot(); box.appendChild(el);
   while (box.children.length > (view === 'game' ? 1 : 3)) box.firstChild.remove();
-  setTimeout(() => el.remove(), kind === 'admalert' || kind === 'fbreply' ? 9000 : kind === 'away' ? 7000 : kind === 'win' ? 4200 : kind === 'chatmsg' ? 4000 : 2800);
+  // a toast with a button stays long enough to use, and stays while a finger or the keyboard is on it
+  const ms = html && /class="tbtn"/.test(html) ? 15000 : kind === 'admalert' || kind === 'fbreply' ? 9000 : kind === 'away' ? 7000 : kind === 'win' ? 4200 : kind === 'chatmsg' ? 4000 : 2800;
+  let tm = setTimeout(() => el.remove(), ms);
+  const hold = () => clearTimeout(tm), go = () => { clearTimeout(tm); tm = setTimeout(() => el.remove(), 4000); };
+  el.addEventListener('pointerenter', hold); el.addEventListener('focusin', hold); el.addEventListener('pointerleave', go); el.addEventListener('focusout', go);
 }
 const SHAPE = { b: '<circle cx="6" cy="6" r="5"/>', r: '<path d="M6 .5 11.5 6 6 11.5.5 6z"/>', y: '<path d="M6 1 11.5 11H.5z"/>', g: '<rect x="1" y="1" width="10" height="10" rx="1.5"/>' };
 const shapeSVG = (col) => (SHAPE[col] ? `<svg class="sh" viewBox="0 0 12 12" aria-hidden="true">${SHAPE[col]}</svg>` : '');
@@ -814,7 +831,7 @@ socket.on('connect', async () => {
   everConnected = true; heard(); connPaint();
   const r = await send('hello', { token, session, installed: isStandalone(), ...visitInfo() }, true);
   if (r.build) { if (!build) build = (window.LC_V && window.LC_V !== '__V__' ? window.LC_V : '') || r.build; noteServerBuild(r.build); } // an older saved copy of the app updates itself
-  if (r.ok) { const was = emailOn + ':' + playFirst; me = r.account || null; if (me) noteAv(me.name, me.av); emailOn = !!r.emailOn; playFirst = !!r.playFirst; emailGate = !!r.emailGate; if (!r.sessionValid) { session = ''; store('lc-session', ''); } last = r.last || null; saveMe();
+  if (r.ok) { const was = emailOn + ':' + playFirst; me = r.account || null; if (me) noteAv(me.name, me.av); emailOn = !!r.emailOn; playFirst = !!r.playFirst; emailGate = !!r.emailGate; if (!r.sessionValid) { session = ''; store('lc-session', ''); } last = r.last || null; saveMe(); store('lc-last-c', me ? JSON.stringify({ at: Date.now(), key: me.key, last }) : '');
     // the sign-up sheet opened before the server said whether email is on: draw it again so its fields match
     if (was !== emailOn + ':' + playFirst && !me && !$('#signin').hidden && authStep === 'name') renderAuth(); }
   if (r.ok) { connReady = true; readyWaiters.splice(0).forEach((f) => f()); }
@@ -1038,14 +1055,15 @@ document.addEventListener('visibilitychange', async () => {
 });
 
 /* ---------- home ---------- */
-$('#acctBtn').onclick = () => { if (!me && view === 'home' && $('#homeAuthSlot #siName')) $('#siName').focus(); else openSignIn(); };
+$('#acctBtn').onclick = () => { if (me && matchMedia('(min-width:1024px)').matches) { showHome('you'); return; } if (!me && view === 'home' && $('#homeAuthSlot #siName')) $('#siName').focus(); else openSignIn(); };
 async function refreshLast() { const r = await send('hello', { token, session, installed: isStandalone(), ...visitInfo() }, true); if (r.ok) last = r.last || null; }
 let homeTab = 'play';
-function paintTabs(tab) { $$('#tabbar a').forEach((a) => { if (a.dataset.tab === tab) a.setAttribute('aria-current', 'page'); else a.removeAttribute('aria-current'); }); }
-$('#tabbar').addEventListener('click', (e) => {
+function paintTabs(tab) { $$('#tabbar a, #topNav a[data-tab]').forEach((a) => { if (a.dataset.tab === tab) a.setAttribute('aria-current', 'page'); else a.removeAttribute('aria-current'); }); }
+const onTab = (e) => {
   const a = e.target.closest('a[data-tab]'); if (!a) return; e.preventDefault();
   if (a.dataset.tab === 'rank') showBoard('home'); else showHome(a.dataset.tab);
-});
+};
+$('#tabbar').addEventListener('click', onTab); $('#topNav').addEventListener('click', onTab);
 function showHome(tab) {
   homeTab = tab === 'you' ? 'you' : tab === 'friends' && me ? 'friends' : 'play';
   show('home'); setHash(homeTab === 'play' ? '' : homeTab);
@@ -1058,7 +1076,7 @@ function showHome(tab) {
   else { ab.className = 'acct out'; ab.textContent = 'Sign in'; ab.removeAttribute('aria-label'); }
   const hadGame = lastGameSeen || load('lc-had-last') === '1' || (last && !last.mine);
   $('#home').classList.toggle('out', !me);
-  $('#tabbar').hidden = !me; document.body.classList.toggle('has-tabs', !!me);
+  $('#tabbar').hidden = !me; document.body.classList.toggle('has-tabs', !!me); $$('#topNav .tn-in').forEach((a) => { a.hidden = !me; });
   $('#greet').textContent = !me ? 'Card games with your friends' : hadGame ? 'Ready for a round?' : `Welcome, ${me.name}`;
   const gs = $('#greetSub'); gs.hidden = !!me && hadGame;
   gs.textContent = !me ? 'Free, no download, no password.' : 'Jump into a game, or play with friends.';
@@ -1113,6 +1131,10 @@ function homeKind() {
   if (last && !last.mine) return 'game';
   if (invitePeek) return 'invite';
   if (last && last.mine && last.players && last.players.length) return 'table';
+  // friends (known from the last friends load, refreshed every paint): playing → join them; all offline → open your table
+  const f = frData && Date.now() - frAt < 60000 ? frData : null;
+  if (f && friendTables(f.friends).length) return 'friends';
+  if (f && f.friends.length && !(last && last.mine) && !f.friends.some((x) => x.status !== 'offline')) return 'nobody';
   return 'play';
 }
 const HI = {
@@ -1129,7 +1151,7 @@ function paintNow() {
   if (view !== 'home' || homeTab !== 'play') return;
   const k = homeKind(); nowKind = k;
   const box = $('#nowBox'), rows = $('#homeRows'), played = myStats ? myStats.played : null;
-  if (me && !myStats) loadMyStats().then(() => { if (view === 'home') paintNow(); });
+  if (me && (!myStats || !myStats.at)) loadMyStats().then(() => { if (view === 'home') paintNow(); });
   const gw = $('#greet').parentElement;
   gw.hidden = !(k === 'play' && me);
   if (me) { $('#greet').textContent = welcomeName === me.name ? `Welcome, ${me.name}` : `Hi ${me.name}`; $('#greetSub').textContent = welcomeName === me.name ? `@${me.name} is yours.` : ''; $('#greetSub').hidden = welcomeName !== me.name; }
@@ -1168,16 +1190,30 @@ function paintNow() {
     card = `<section class="now" aria-labelledby="nowT"><p class="eye">Your table is open</p>
       <div class="nwho"><span class="stackav" aria-hidden="true">${ps.slice(0, 3).map((n) => avatarFor(n.toLowerCase(), n)).join('')}</span><span><h2 id="nowT" style="font-size:22px">${esc(listNames(ps.slice(0, 3)))}${ps.length > 3 ? ` +${ps.length - 3}` : ''} ${ps.length === 1 ? 'is' : 'are'} waiting</h2><p>${last.status === 'playing' ? `Round ${last.round || 1} is on` : 'Deal when you’re back'}</p></span></div>
       <button class="btn gold block" id="nowGo">Go to your table</button></section>`;
+  } else if (k === 'friends') {
+    const t = friendTables(frData.friends)[0], mid = t.status === 'playing';
+    const who = t.players.slice(0, 3).map((p) => esc(p.name)).join(', ') + (t.players.length > 3 ? ` +${t.players.length - 3}` : '');
+    card = `<section class="now live" aria-labelledby="nowT"><p class="eye">Friends playing now</p>
+      <div class="nwho"><span class="stackav" aria-hidden="true">${t.players.slice(0, 3).map((p) => avatarFor(p.key, p.name, { av: p.av })).join('')}</span><span><h2 id="nowT" style="font-size:22px">${t.pn ? `${esc(t.friends[0].name)}’s game` : `${esc(t.host || t.friends[0].name)}’s table`}</h2><p>${who} · ${mid ? `round ${t.round || 1}` : t.status === 'over' ? 'between rounds' : 'about to start'}</p></span></div>
+      ${t.full ? '<p class="note" style="margin:0">The table is full right now.</p>' : mid ? `<button class="btn gold block" data-frin="${esc(t.code)}">Count me in</button><button class="btn block" data-frwatch="${esc(t.code)}">Watch</button>` : `<button class="btn gold block" data-frjoin="${esc(t.code)}">Join</button>`}</section>`;
+  } else if (k === 'nobody') {
+    const n = frData.friends.length;
+    card = `<section class="now" aria-labelledby="nowT"><p class="eye">Your ${n === 1 ? 'friend is' : n + ' friends are'} offline</p><h2 id="nowT">Open your table</h2>
+      <p>We’ll ping your friends. The link works for anyone new too.</p>
+      <button class="btn gold block" id="nowGo">Open table and ping friends</button><p class="err" id="nowErr" role="alert"></p></section>`;
   } else {
     card = `<section class="now" aria-labelledby="nowT"><p class="eye">Play now</p><h2 id="nowT">Jump into a game</h2>
       <p>${played === 0 ? 'You’ll sit with players online. A game takes about 5 minutes.' : 'A game in seconds with players online.'}</p>
       <button class="btn gold block" id="nowGo">${HI.play}Play now</button><p class="err" id="nowErr" role="alert"></p></section>`;
   }
-  if (['play', 'game', 'invite'].includes(k)) {
+  if (k === 'friends' || k === 'nobody') {
+    list.push(hrow('rowPlayNow', 'play', 'Play now', 'With players online, in seconds'));
+    if (k === 'friends') list.push(hrow('rowFriends', 'people', 'Open your table', 'Your friends get a ping'));
+    list.push(hrow('rowPractice', 'bot', 'Practice', 'Against the computer, even offline'));
+  } else if (['play', 'game', 'invite'].includes(k)) {
     const open = !!(last && last.mine);
-    list.push(`<div class="hrow-wrap">${hrow('rowFriends', 'people', 'Play with friends', open ? 'Your table is open · waiting for friends' : `Same link every time · ${esc(location.host)}/t/${esc(me.slug || slugFor(me.name))}`, ' ')}<a class="wa-sq" id="rowWa" href="${waHref(shareText(me.name, tagLink(myLink(), 'whatsapp')))}" target="_blank" rel="noopener" aria-label="Send your link on WhatsApp">${HI.wa}</a></div>`);
-    if (k === 'play' && lastGroup && lastGroup.online) list.push(hrow('rowRematch', 'people', `Rematch ${esc(listNames(lastGroup.names.slice(0, 3)))}`, `${lastGroup.online} online now`));
-    list.push(hrow('rowPractice', 'bot', 'Practice', 'Learn the cards, no one watching'));
+    list.push(`<div class="hrow-wrap">${hrow('rowFriends', 'people', frData && frData.friends.length ? 'Open your table' : 'Play with friends', open ? 'Your table is open · waiting for friends' : frData && frData.friends.length ? 'Your friends get a ping' : 'Send a link. They join with one tap.', ' ')}<a class="wa-sq" id="rowWa" href="${waHref(shareText(me.name, tagLink(myLink(), 'whatsapp')))}" target="_blank" rel="noopener" aria-label="Send your link on WhatsApp">${HI.wa}</a></div>`);
+    list.push(hrow('rowPractice', 'bot', 'Practice', 'Against the computer, even offline'));
   } else if (k === 'table') {
     list.push(hrow('rowPlayNow', 'play', 'Play now instead', 'A game with players online'), hrow('rowPractice', 'bot', 'Practice', 'Learn the cards, no one watching'));
   }
@@ -1187,7 +1223,7 @@ function paintNow() {
       const w = myStats && myStats.wins;
       lines += `<button type="button" class="hline gold" id="lineKeep">${HI.shield}<span class="t"><b>${w ? `Keep your ${w} win${w === 1 ? '' : 's'} safe` : `Keep @${esc(me.name)} yours`}</b><span>Add an email so ${w ? 'they follow' : 'it follows'} you to any phone. Unlocks friend rewards too.</span></span><span class="hchev" aria-hidden="true">›</span></button>`;
     }
-    const f = homeRefs;
+    const f = null; // friend rewards moved to You (UX audit Dec 14): Home keeps one thing to do now
     if (f && f.email && (played > 0 || f.n > 0)) {
       const pill = (t) => `<span class="pwbtn mini">${BOLT}${t}</span>`;
       if (!f.level) lines += `<button type="button" class="hline" id="lineRew">${miniBack('midnight', 30)}<span class="t"><b>Bring a friend, unlock ${pill('Swap')}</b><span>${f.n} / ${f.next ? f.next.n : 1} · a friend counts after their first game</span></span><span class="hchev" aria-hidden="true">›</span></button>`;
@@ -1211,7 +1247,7 @@ function paintNow() {
     if (k === 'offline') openPracticeSetup();
     else if (k === 'game') openTable(last.code, 'rejoin');
     else if (k === 'invite') openTable(invitePeek.code, 'invite_card');
-    else if (k === 'table') createTable('home', b);
+    else if (k === 'table' || k === 'nobody') createTable(k === 'nobody' ? 'friends' : 'home', b);
     else playNow('home', b);
   });
   on('nowX', () => { clearInvite(); paintNow(); });
@@ -1223,7 +1259,7 @@ function paintNow() {
   on('linkPractice', () => openPracticeSetup());
   on('linkCode', () => $('#joinOpen').click());
   on('lineKeep', () => openKeep('home'));
-  on('lineRew', () => { store('lc-rew-seen', '1'); track('rewards_card_tapped', { friends: homeRefs ? homeRefs.n : 0, email: true, from: 'home_line' }); showHome('you'); setTimeout(() => { const y = $('#yFriends'); if (y) y.scrollIntoView({ block: 'start', behavior: reducedMotion() ? 'auto' : 'smooth' }); }, 80); });
+  on('lineRew', () => { store('lc-rew-seen', '1'); track('rewards_card_tapped', { friends: homeRefs ? homeRefs.n : 0, email: true, from: 'home_line' }); openRewards(); });
   on('lineInstall', () => $('#installBtn').click());
   on('lineInstallX', () => { $('#installX').click(); paintNow(); });
   if (nowSeen !== k) { nowSeen = k; track('home_now_shown', { kind: k }); }
@@ -1356,6 +1392,8 @@ async function paintLastGame() {
   };
 }
 const YI = {
+  fr: '<svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="9" cy="8" r="3.5"/><path d="M2.5 20a6.5 6.5 0 0 1 13 0"/><path d="M16 4.5a3.5 3.5 0 0 1 0 7M18 14.2A6.5 6.5 0 0 1 21.5 20"/></svg>',
+  rew: '<svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M13 2L4 14h7l-1 8 9-12h-7z"/></svg>',
   fb: '<svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M21 12a8 8 0 0 1-11.6 7.1L4 20l1-4.6A8 8 0 1 1 21 12z"/></svg>',
   mail: '<svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="3" y="5" width="18" height="14" rx="2"/><path d="M3 7l9 6 9-6"/></svg>',
   code: '<svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="3" y="6" width="18" height="12" rx="2"/><path d="M7 10h.01M11 10h.01M15 10h.01M7 14h10"/></svg>',
@@ -1378,19 +1416,26 @@ function paintYou() {
     box.innerHTML = `<div class="you-head"><button type="button" class="you-avbtn" id="youAv" aria-label="Change your avatar">${avatarFor(me.name.toLowerCase(), me.name, { size: 'lg' })}<span class="pen">${FR_IC.pen}</span></button><div><h1>${esc(me.name)} <span id="yBadge"></span></h1><span id="yHow">${how}</span></div></div>
       <div class="ystats" id="yStats" aria-busy="true">${['Wins', 'Games', 'Win rate', 'Rank'].map((l) => `<div class="ystat"><b><span class="sk" style="width:34px;height:20px"></span></b><span>${l}</span></div>`).join('')}</div>
       ${needsKeep() ? `<div class="keep-card"><span class="t"><b>Keep @${esc(me.name)} yours</b><span>${emailOn ? 'Add your email to sign in on any phone.' : 'Pick a PIN to sign in on another phone.'}</span></span><button type="button" class="btn sm light" id="youEmail">${emailOn ? 'Add email' : 'Pick a PIN'}</button></div>` : ''}
-      <button type="button" class="yfr" id="youFriends"><span class="t"><b>Friends</b><span id="yFrN">See who’s playing</span></span><span class="muted" aria-hidden="true">›</span></button>
-      <section class="frcard" id="yFriends" aria-labelledby="yfT" aria-busy="true"><div class="fr-head"><h2 id="yfT">Friends you brought</h2><span class="fr-n"><span class="sk" style="width:24px;height:26px"></span></span></div>${SK.rows(2, 44)}</section>
-      <button type="button" class="yback" id="yBack"><span class="t"><b>Card back</b><span id="yBackName">Classic · shows on the deck at your tables</span></span><span id="yBackMini">${miniBack('classic', 28)}</span><span class="muted" aria-hidden="true">›</span></button>
+      <h2 class="ygrp">Friends and rewards</h2>
+      <nav class="you-list" aria-label="Friends and rewards">
+        ${yRow('youFriends', 'fr', 'Friends', '<span id="yFrN">See who’s playing</span>')}
+        ${yRow('youRew', 'rew', 'Rewards', '<span id="yRewSub">Bring friends, earn powers</span>', load('lc-rew-new') === '1' ? '<span class="ydot" aria-label="New"></span>' : '')}
+        <button type="button" id="yBack"><span class="yi yi-back" id="yBackMini">${miniBack('classic', 22)}</span><span class="yt"><b>Card back</b><span id="yBackName">Classic</span></span>${CHEV_S}</button>
+      </nav>
+      <h2 class="ygrp">Alerts and privacy</h2>
       <div class="you-list yset">
+        ${pushOk ? `<div class="yrow"><span class="yt"><b>Your turn</b><span>When the app is closed</span></span>${tog('youPush', pushOn, 'Your turn alerts')}</div>` : ''}
+        <div class="yrow"><span class="yt"><b>Friends open a table</b><span>At most 3 a day from each friend</span></span>${tog('youFrPing', true, 'Pings when friends open a table')}</div>
+        <div class="yrow"><span class="yt"><b>Show when I’m online</b><span>Friends can see you and join</span></span>${tog('youShow', true, 'Show when I’m online')}</div>
         <div class="yrow"><b>Sounds</b>${tog('youSnd', Snd.on, 'Sounds')}</div>
-        <div class="yrow"><span class="yt"><b>Show when I’m online</b><span>Friends see you’re playing and can join</span></span>${tog('youShow', true, 'Show when I’m online')}</div>
-        <div class="yrow"><span class="yt"><b>Pings from friends</b><span>When a friend opens a table · at most 3 a day from each</span></span>${tog('youFrPing', true, 'Pings from friends')}</div>
-        ${pushOk ? `<div class="yrow"><span class="yt"><b>Turn alerts</b><span>When it’s your turn and the app is closed</span></span>${tog('youPush', pushOn, 'Turn alerts')}</div>` : ''}
+      </div>
+      <h2 class="ygrp">Help</h2>
+      <nav class="you-list" aria-label="Help">
         ${yRow('youRules', 'book', 'How to play', '')}
         ${yRow('youFb', 'fb', 'Ideas &amp; problems', fbUnread ? `${fbUnread} new repl${fbUnread === 1 ? 'y' : 'ies'}` : '', fbUnread ? '<span class="ydot" aria-label="New"></span>' : '')}
         ${me.admin ? yRow('youAdmin', 'adm', 'Admin', 'Tables, numbers, messages') : ''}
-      </div>
-      <button class="btn block yout" id="youSwitch">${LV_ICON.out.replace('width="22" height="22"', 'width="18" height="18"')}Sign out</button>`;
+      </nav>
+      <button class="linkbtn yout" id="youSwitch">Sign out</button>`;
     send('leaderboard', { game: 'all', period: 'all', limit: 1 }, true).then((r) => {
       const el = $('#yStats'); if (!el || !r.ok) return;
       const m = r.mine || { wins: 0, played: 0 };
@@ -1404,12 +1449,15 @@ function paintYou() {
   if (me) {
     const ya = $('#youAv'); if (ya) ya.onclick = () => openAvatarPicker('profile');
     const yf = $('#youFriends'); if (yf) yf.onclick = () => showHome('friends');
+    const yr = $('#youRew'); if (yr) yr.onclick = () => { track('rewards_opened', { from: 'you' }); openRewards(); };
     send('profile', {}, true).then((r) => {
       if (!r.ok || view !== 'home' || homeTab !== 'you') return;
       const p = r.profile, sh = $('#youShow'), pg = $('#youFrPing'), n = $('#yFrN');
       if (n) n.textContent = p.friends ? `${p.friends} friend${p.friends === 1 ? '' : 's'}` : 'Add people you played with';
-      if (sh) { sh.setAttribute('aria-checked', String(!p.hideOnline)); sh.onclick = async () => { const on = sh.getAttribute('aria-checked') !== 'true'; const x = await send('setProfile', { hideOnline: !on }, true); if (x.ok) sh.setAttribute('aria-checked', String(on)); }; }
-      if (pg) { pg.setAttribute('aria-checked', String(!p.pingsOff)); pg.onclick = async () => { const on = pg.getAttribute('aria-checked') !== 'true'; const x = await send('setProfile', { pingsOff: !on }, true); if (x.ok) pg.setAttribute('aria-checked', String(on)); }; }
+      // switches flip at once and flip back (with a note) only if the server says no
+      const flip = (el, key) => { el.onclick = async () => { const on = el.getAttribute('aria-checked') !== 'true'; el.setAttribute('aria-checked', String(on)); const x = await send('setProfile', { [key]: !on }, true); if (!x.ok) { el.setAttribute('aria-checked', String(!on)); toast(x.error || 'Couldn’t save that. Try again.'); } }; };
+      if (sh) { sh.setAttribute('aria-checked', String(!p.hideOnline)); flip(sh, 'hideOnline'); }
+      if (pg) { pg.setAttribute('aria-checked', String(!p.pingsOff)); flip(pg, 'pingsOff'); }
     });
   }
   const sn = $('#youSnd'); if (sn) sn.onclick = () => { Snd.on = !Snd.on; store('lc-sound', Snd.on ? 'on' : 'off'); sn.setAttribute('aria-checked', String(Snd.on)); $('#soundBtn').setAttribute('aria-pressed', String(Snd.on)); if (Snd.on) Snd.play('turn'); };
@@ -1547,14 +1595,32 @@ async function loadRefs(force) {
   return r.ok ? myRefs : null;
 }
 const nextLine = (f) => !f.next ? 'You’ve unlocked every card back and power.' : `${f.n === 0 ? 'Bring your first friend' : `<b>${f.next.n - f.n} more friend${f.next.n - f.n === 1 ? '' : 's'}</b>`} ${f.n === 0 ? 'to become a' : 'makes you'} ${f.next.name} and unlocks ${BACK_NAMES[f.next.back]} with <b style="color:var(--pw-soft)">⚡ ${POWER_INFO[LVL_POWER[f.next.id]].name}</b>.`;
+// You: the Rewards row shows the level; the detail lives in a sheet
 async function paintFriends() {
-  const f = await loadRefs(); const box = $('#yFriends'); if (!box || !f) return;
-  if (load('lc-rew-new')) { store('lc-rew-new', ''); paintFbDots(); }
+  const f = await loadRefs(); if (!f || !$('#youRew')) return;
+  const lv = f.level && f.email ? f.level : null;
+  $('#yBadge').innerHTML = lv ? badgeHTML(lv.id) : '';
+  if (lv) $('#yHow').textContent = f.tester ? `Test player · ${lv.name}` : `${lv.name} · brought ${f.n} friend${f.n === 1 ? '' : 's'}`;
+  const sub = $('#yRewSub');
+  if (sub) sub.textContent = !f.email && f.n ? `${f.n} friend${f.n === 1 ? '' : 's'} brought · add email to collect` : lv ? `${lv.name} · ${f.n} friend${f.n === 1 ? '' : 's'} brought` : f.n ? `${f.n} friend${f.n === 1 ? '' : 's'} brought` : 'Bring friends, earn powers';
+  $('#yBackName').textContent = BACK_NAMES[f.back];
+  $('#yBackMini').innerHTML = miniBack(f.back, 22);
+}
+async function openRewards() {
+  closeSheets();
+  const card = $('#frSheetCard');
+  card.innerHTML = `<span class="grab" aria-hidden="true"></span><h2 id="frSheetT">Rewards</h2>${SK.rows(3, 44)}`;
+  $('#frSheet').hidden = false;
+  const f = await loadRefs(true);
+  if ($('#frSheet').hidden) return;
+  if (!f) { card.innerHTML += '<p class="err">Couldn’t load your rewards. Try again.</p>'; return; }
+  if (load('lc-rew-new')) { store('lc-rew-new', ''); paintFbDots(); const d = $('#youRew .ydot'); if (d) d.remove(); }
   store('lc-rew-seen', '1');
-  box.removeAttribute('aria-busy');
   const pct = f.next ? Math.round((100 * f.n) / f.next.n) : 100;
   const shown = f.list.slice(0, 8);
-  box.innerHTML = `<div class="fr-head"><h2 id="yfT">Friends you brought</h2><span class="fr-n">${f.n}</span></div>
+  card.innerHTML = `<span class="grab" aria-hidden="true"></span>
+    <button class="iconbtn sheet-close" data-close="frSheet" aria-label="Close"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" aria-hidden="true"><path d="M6 6l12 12M18 6L6 18"/></svg></button>
+    <div class="fr-head"><h2 id="frSheetT">Friends you brought</h2><span class="fr-n">${f.n}</span></div>
     <div class="fr-levels">${LEVELS.map((l) => `<div class="fr-lv ${f.n >= l.n && f.email ? '' : 'off'}">${badgeHTML(l.id, 'lg', !(f.n >= l.n && f.email))}<b>${l.name}</b><span class="fr-pw">${BOLT}${POWER_INFO[LVL_POWER[l.id]].name}</span><span>${l.n} friend${l.n === 1 ? '' : 's'}</span></div>`).join('')}</div>
     ${f.email ? `<div class="fr-prog"><div class="bar" role="progressbar" aria-valuemin="0" aria-valuemax="100" aria-valuenow="${pct}" aria-label="Progress to the next level"><i style="width:${pct}%"></i></div><p>${nextLine(f)}</p></div>`
       : `<div class="fr-noemail"><p>Friend rewards need an email on your account, so they can’t be lost.${f.n ? ` You’ve already brought ${f.n}.` : ''}</p><button class="btn gold sm" id="frEmail">Add email</button></div>`}
@@ -1562,14 +1628,9 @@ async function paintFriends() {
       : '<p class="note" style="margin:0">Share your table link. When a friend makes an account through it and finishes a game, they count for you.</p>'}
     <button class="btn wa-btn block" id="frInvite">${WA_IC}Invite a friend</button>
     <button class="linkbtn" id="frHow" style="align-self:center;min-height:44px;color:var(--pw-soft)">How powers work</button>`;
-  const lv = f.level && f.email ? f.level : null;
-  $('#yBadge').innerHTML = lv ? badgeHTML(lv.id) : '';
-  if (lv) $('#yHow').textContent = f.tester ? `Test player · ${lv.name}` : `${lv.name} · brought ${f.n} friend${f.n === 1 ? '' : 's'}`;
-  $('#yBackName').textContent = `${BACK_NAMES[f.back]} · shows on the deck at your tables`;
-  $('#yBackMini').innerHTML = miniBack(f.back, 28);
   const fe = $('#frEmail'); if (fe) fe.onclick = () => openKeep('rewards');
-  $('#frHow').onclick = () => showIntro(true);
-  $('#frInvite').onclick = () => { track('rewards_invite_tapped', {}); needSignIn(async () => { if (await createTable('rewards')) openInviteSheet(); }); };
+  $('#frHow').onclick = () => { closeSheets(); showIntro(true); };
+  $('#frInvite').onclick = () => { track('rewards_invite_tapped', {}); closeSheets(); needSignIn(async () => { if (await createTable('rewards')) openInviteSheet(); }); };
 }
 async function openBacks() {
   closeSheets();
@@ -1624,7 +1685,7 @@ async function paintRewHome() {
   $('#rewCard').onclick = () => {
     store('lc-rew-seen', '1'); track('rewards_card_tapped', { friends: f.n, email: f.email });
     if (!f.email) { const k = $('#keep_now'); if (k) { k.scrollIntoView({ block: 'center', behavior: reducedMotion() ? 'auto' : 'smooth' }); const i = k.querySelector('.k-email,.k-code,.k-send'); if (i) setTimeout(() => i.focus(), 300); } else openKeep('rewards'); return; }
-    showHome('you'); setTimeout(() => { const y = $('#yFriends'); if (y) y.scrollIntoView({ block: 'start', behavior: reducedMotion() ? 'auto' : 'smooth' }); }, 80);
+    openRewards();
   };
 }
 /* ---------- powers intro: once, the next time you open the app; again from You ----------
@@ -1954,7 +2015,7 @@ function showWaiting(info, host) {
       <div class="wait-dots" aria-hidden="true"><i></i><i></i><i></i></div>
     </div>
     <div class="inv-foot"><button class="btn block" id="waitCancel">Cancel</button></div>`;
-  $('#waitCancel').onclick = async () => { waitingFor = null; await send('cancelJoin', { code: info.code }, true); showInvite(info); };
+  $('#waitCancel').onclick = async () => { waitingFor = null; await withBusy($('#waitCancel'), 'Cancelling…', () => send('cancelJoin', { code: info.code }, true)); showInvite(info); };
 }
 socket.on('admitted', async (m) => {
   if (!m || m.code !== waitingFor) return;
@@ -2271,7 +2332,7 @@ function render() {
   const st = G.settings || {};
   document.body.classList.toggle('practice', !!G.practice);
   if (G.practice) {
-    $('#gCode').textContent = 'Practice';
+    $('#gCode').textContent = 'Practice'; $('#gH1').textContent = 'Practice table';
     const n = G.players.length - 1;
     $('#gSub').textContent = `vs ${n} computer${n === 1 ? '' : 's'} · ${G.practice.level[0].toUpperCase() + G.practice.level.slice(1)}`;
     renderTable(); renderWatchers(); renderRequests();
@@ -2290,7 +2351,7 @@ function render() {
   // the power picker closes by itself once it can't be used (turn passed, round over)
   if (!$('#backSheet').hidden && $('#backSheetCard [data-pw]')) { const ps = powerState(); if (!ps || !ps.myTurn || !ps.usable.length) $('#backSheet').hidden = true; }
   const hn = nameOf(G.host);
-  $('#gCode').textContent = G.pn ? 'Play now table' : (hn.charAt(0).toUpperCase() + hn.slice(1)) + '’s table';
+  $('#gCode').textContent = G.pn ? 'Play now table' : (hn.charAt(0).toUpperCase() + hn.slice(1)) + '’s table'; $('#gH1').textContent = $('#gCode').textContent;
   $('#gSub').innerHTML = esc(G.status === 'lobby' ? (G.quick ? (G.quick.startAt ? 'Table ready' : 'Finding players') : G.pn ? 'Lobby' : 'Lobby · ' + (isHost() ? 'you’re the host' : 'hosted by ' + hn)) : G.status === 'over' ? 'Round ' + (G.round || 1) + ' is over' : 'Round ' + (G.round || 1) + ' · ' + (st.stack ? 'Stacking on' : 'No stacking') + (st.drawUntil ? ' · Draw until you can play' : '')) + (G.status === 'playing' ? ' <span class="info" aria-hidden="true">i</span>' : '');
   if (G.status === 'lobby') renderLobby(); else renderTable();
   if (!$('#menu').hidden) renderMenu();
@@ -2304,6 +2365,8 @@ function inviteLink() {
   const by = me && G.host !== G.me ? '?by=' + encodeURIComponent(me.name) : '';
   return G.home ? location.origin + '/t/' + encodeURIComponent(G.home.slug) + by : location.origin + '/' + by + '#' + G.code;
 }
+// a copy button says Copied on the spot, then goes back (the lobby may redraw it anyway)
+function copiedMark(b) { if (!b || b.dataset.copied) return; const html = b.innerHTML; b.dataset.copied = '1'; b.innerHTML = '<span>Copied ✓</span>'; setTimeout(() => { if (b.isConnected) { b.innerHTML = html; delete b.dataset.copied; } }, 1600); }
 function copyLink(link) { try { navigator.clipboard.writeText(link).then(() => toast('Link copied. Paste it in your group chat.'), () => toast(link)); } catch (e) { toast(link); } }
 function hostWaitHTML(what) {
   const hn = esc(nameOf(G.host));
@@ -2344,7 +2407,7 @@ function renderFinding() {
       </div>
       <div class="dealbar">${G.pn ? '<button class="btn block" id="pnCancel">Cancel</button>' : '<p class="note lb-rules">Friends who arrive later take a seat next round.</p>'}</div>`;
     const ps = $('#pnSend'); if (ps) ps.onclick = () => { shared('whatsapp', 'seat_waiting', inviteLink()); send('holdSeat', {}); };
-    const pst = $('#pnStart'); if (pst) pst.onclick = () => send('startNow', {});
+    const pst = $('#pnStart'); if (pst) pst.onclick = () => withBusy(pst, 'Starting…', () => send('startNow', {}, true));
     const cb = $('#pnCancel'); if (cb) cb.onclick = () => { track('play_now_cancelled', { seconds: Math.round((Date.now() + clockSkew - G.quick.at) / 1000), found: others.length }); clearInterval(pnTick); curCode = null; G = null; last = null; send('leave', {}, true); showHome(); };
   }
   clearInterval(pnTick);
@@ -2412,7 +2475,7 @@ function renderLobby() {
         : `<button class="btn lb-o" id="shareBtn">${WA_IC}Invite more</button>`}
     </div>`;
   const sh = $('#shareBtn'); if (sh) sh.onclick = () => openInviteSheet();
-  const cb = $('#copyBtn'); if (cb) cb.onclick = () => { shared('copy', 'lobby', link); copyLink(tagLink(link, 'copy')); };
+  const cb = $('#copyBtn'); if (cb) cb.onclick = () => { copiedMark(cb); copyLink(tagLink(link, 'copy')); setTimeout(() => shared('copy', 'lobby', link), 0); }; // the button answers first; counting the share waits a frame
   const wa = $('#lbWa'); if (wa) wa.onclick = () => shared('whatsapp', 'lobby', link);
   const qb = $('#qrBtn'); if (qb) qb.onclick = () => { const q = $('#lbQr'); q.hidden = !q.hidden; qb.setAttribute('aria-expanded', String(!q.hidden)); if (!q.hidden) shared('qr', 'lobby', link); };
   const rb = $('#rulesBtn'); if (rb) rb.onclick = () => { closeSheets(); paintRules(); $('#rules').hidden = false; };
@@ -2421,8 +2484,8 @@ function renderLobby() {
     const prev = LEVELS.filter((x) => f.n >= x.n).pop(), base = prev ? prev.n : 0, left = f.next.n - f.n;
     el.innerHTML = `<div class="lb-nudge">${miniBack(f.next.back, 30)}<span class="t"><span><b>${left} more friend${left === 1 ? '' : 's'}</b> unlock${left === 1 ? 's' : ''} ${BACK_NAMES[f.next.back]}</span><span class="bar" aria-hidden="true"><i style="width:${Math.round((100 * f.n) / f.next.n)}%"></i></span></span><span class="muted">${f.n} / ${f.next.n}</span></div><p class="note" style="margin:6px 0 0">Friends count once they finish a game with you.</p>`;
   });
-  const fb = $('#fillBtn'); if (fb) fb.onclick = async () => { fb.disabled = true; const r = await send('fillSeats', {}, true); if (!r.ok) { fb.disabled = false; toast(r.error || 'Couldn’t fill the seats.'); } };
-  const sb = $('#startBtn'); if (sb) sb.onclick = () => { if (G.players.length < 2 && !(G.settings && G.settings.fill)) { toast('Send your link first. You need one more player to deal.'); return; } send('start'); };
+  const fb = $('#fillBtn'); if (fb) fb.onclick = async () => { const r = await withBusy(fb, 'Filling seats…', () => send('fillSeats', {}, true)); if (!r.ok && !r.net) toast(r.error || 'Couldn’t fill the seats.'); };
+  const sb = $('#startBtn'); if (sb) sb.onclick = async () => { if (G.players.length < 2 && !(G.settings && G.settings.fill)) { toast('Send your link first. You need one more player to deal.'); return; } const r = await withBusy(sb, 'Dealing…', () => send('start', {}, true)); if (r && r.ok === false && !r.net && r.error) toast(r.error); };
   wireClaim();
 }
 // ---------- ready-up: everyone taps in, the round deals itself ----------
@@ -2485,6 +2548,7 @@ async function loadMyStats() {
   const r = await send('leaderboard', { game: 'all', period: 'all', limit: 1 }, true);
   const m = (r.ok && r.mine) || {};
   myStats = { wins: m.wins || 0, played: m.played || 0, rank: m.rank || null, at: Date.now() };
+  if (r.ok && me) store('lc-stats-c', JSON.stringify({ key: me.key, wins: myStats.wins, played: myStats.played, rank: myStats.rank }));
   return myStats;
 }
 function confirmInfo() { let c = null; try { c = JSON.parse(load('lc-confirm') || 'null'); } catch (e) {} return c && Date.now() - c.at < 9 * 60000 ? c : null; }
@@ -2533,16 +2597,17 @@ function wireKeepCard(where) {
     code.value = code.value.replace(/\D/g, '').slice(0, 6);
     if (code.value.length !== 6) return;
     const c = confirmInfo(); if (!c) return;
-    code.disabled = true;
+    code.disabled = true; err.textContent = 'Checking code…';
     const r = await send('emailVerify', { id: c.id, code: code.value }, true);
-    code.disabled = false;
+    code.disabled = false; err.textContent = '';
     if (!r.ok) { err.textContent = r.error || 'That code didn’t work.'; code.value = ''; code.focus(); return; }
     store('lc-confirm', ''); me.protect = 'email'; me.pending = null; saveMe(); myRefs = null;
     keepInfo = { to: r.to }; openKeep(where, null, 'done');
     rerender();
   };
   const sendNew = async () => {
-    const r = await send('emailStart', { purpose: 'confirm' }, true);
+    const r = await withBusy(box.querySelector('.k-send') || box.querySelector('.k-resend'), 'Sending…', () => send('emailStart', { purpose: 'confirm' }, true));
+    if (r.net) return;
     if (!r.ok) { err.textContent = r.error || 'Couldn’t send a code.'; return; }
     store('lc-confirm', JSON.stringify({ id: r.id, at: Date.now() })); toast('Code sent to ' + r.to);
     box.outerHTML = keepCardHTML(where); wireKeepCard(where); const k = $('#keep_' + where + ' .k-code'); if (k) k.focus();
@@ -2649,7 +2714,7 @@ function openKeep(from, preset, startStep) {
       setTimeout(() => $('#kpPin').focus(), 40);
       $('#kpPin').oninput = (e) => { e.target.value = e.target.value.replace(/\D/g, '').slice(0, 4); };
       f.onsubmit = async (e) => {
-        e.preventDefault(); const r = await send('setPin', { pin: $('#kpPin').value }, true);
+        e.preventDefault(); const r = await withBusy(f.querySelector('.btn.gold'), 'Saving…', () => send('setPin', { pin: $('#kpPin').value }, true)); if (r.net) return;
         if (!r.ok) { err.textContent = r.error || 'Couldn’t save that.'; return; }
         me.protect = 'pin'; paint('done'); if (G && G.status === 'over') render();
       };
@@ -2663,12 +2728,13 @@ function wireOver() {
   wireKeepCard('over');
   const pn = $('#pwNudgeWa'); if (pn) pn.onclick = () => shared('whatsapp', 'powers_nudge', inviteLink());
   const sw = $('#seatWa'); if (sw) sw.onclick = () => shared('whatsapp', 'seat_round_over', inviteLink());
+  const sc = $('#seatCopy'); if (sc) sc.onclick = () => { shared('copy', 'seat_round_over', inviteLink()); copyLink(tagLink(inviteLink(), 'copy')); };
   if (rewardQueue.length) setTimeout(maybeShowReward, 1500);
   const ob = $('#overBoard'); if (ob) ob.onclick = () => showBoard('game');
   const oc = $('#overChat'); if (oc) oc.onclick = openChat;
   const po = $('#prOpen'); if (po) po.onclick = () => { endPractice(); showHome(); needSignIn(() => createTable('practice')); };
   const ko = $('#keepOpen'); if (ko) ko.onclick = () => openKeep('round_over');
-  const rb = $('#readyBtn'); if (rb) rb.onclick = () => { const on = !(G.ready || []).includes(G.me); send('ready', { on }); };
+  const rb = $('#readyBtn'); if (rb) rb.onclick = () => { const on = !(G.ready || []).includes(G.me); withBusy(rb, on ? 'Counting you in…' : 'Taking you out…', () => send('ready', { on }, true)); };
   startReadyTick();
   const ol = $('#overLeave'); if (ol) ol.onclick = openLeave;
   const ps = $('#prSetup'); if (ps) ps.onclick = () => openPracticeSetup();
@@ -2697,7 +2763,7 @@ function watchPanelHTML() {
 function wireWatchPanel() {
   const c = $('#wpChat'); if (c) c.onclick = () => (isWide() ? $('#chatInp').focus() : openChat());
   const l = $('#wpLeave'); if (l) l.onclick = openLeave;
-  const wi = $('#wpIn'); if (wi) wi.onclick = async () => { const r = await send('countMeIn', {}, true); if (r.ok) toast('You’re in from the next round'); };
+  const wi = $('#wpIn'); if (wi) wi.onclick = async () => { const r = await withBusy(wi, 'Counting you in…', () => send('countMeIn', {}, true)); if (r.ok) toast('You’re in from the next round'); };
   const ab = $('#wpAdmBack'); if (ab) ab.onclick = () => showAdmin();
   const nx = $('#wpNext'); if (nx) nx.onclick = () => adminNext();
 }
@@ -2772,11 +2838,11 @@ function renderTable() {
   renderActions();
   if (seated) renderHand(hand, myTurn, prevScroll, R);
   $('#drawPile').onclick = doDraw;
-  const nb = $('#nextBtn'); if (nb) nb.onclick = () => send('start');
+  const nb = $('#nextBtn'); if (nb) nb.onclick = () => withBusy(nb, 'Dealing…', () => send('start', {}, true));
   wireOver();
   const ob = $('#overBoard'); if (ob) ob.onclick = () => showBoard('game');
   wireEnd();
-  const nu = $('#nudgeBtn'); if (nu) nu.onclick = async () => { const r = await send('nudge'); if (r.ok) toast(`Nudged ${nameOf(G.host)}`); };
+  const nu = $('#nudgeBtn'); if (nu) nu.onclick = async () => { const r = await withBusy(nu, 'Nudging…', () => send('nudge', {}, true)); if (r.ok) toast(`Nudged ${nameOf(G.host)}`); };
   wireClaim();
 }
 /* ---------- phone table: an "Up next" queue on top, the piles in the middle, your hand below ---------- */
@@ -2944,10 +3010,10 @@ function renderPhoneTable({ prevScroll, seated, hand, myTurn, R }) {
   if (seated && !over) renderHand(hand, myTurn, prevScroll, R);
   const dp = $('#drawPile'); if (dp) dp.onclick = doDraw;
   wireDrawBtn();
-  const nb = $('#nextBtn'); if (nb) nb.onclick = () => send('start');
+  const nb = $('#nextBtn'); if (nb) nb.onclick = () => withBusy(nb, 'Dealing…', () => send('start', {}, true));
   wireOver();
   wireEnd();
-  const nu = $('#nudgeBtn'); if (nu) nu.onclick = async () => { const r = await send('nudge'); if (r.ok) toast(`Nudged ${nameOf(G.host)}`); };
+  const nu = $('#nudgeBtn'); if (nu) nu.onclick = async () => { const r = await withBusy(nu, 'Nudging…', () => send('nudge', {}, true)); if (r.ok) toast(`Nudged ${nameOf(G.host)}`); };
   wireClaim();
 }
 function wireDrawBtn() {
@@ -3069,7 +3135,8 @@ function orbit(c) {
    They start from the server's new state: the board underneath is already drawn as it really is, and these
    play on top. A tap anywhere jumps to the end; nothing waits for them. Less motion: short fades. */
 let dealFx = false, fxRun = [], fxTimers = [], fxEnd = [];
-const DEAL_MS_C = 2050; // same as the server's DEAL_MS: practice waits for the deal too
+const DEAL_MS_C = 2050, DEAL_MS_NEXT_C = 800; // same as the server's DEAL_MS / DEAL_MS_NEXT: practice waits for the deal too
+const dealWait = (s) => (s.round > 1 ? DEAL_MS_NEXT_C : DEAL_MS_C);
 const topKey = () => G ? `${G.round}:${G.pile}:${G.top}` : '';
 function fxAt(html, r) {
   const el = document.createElement('div'); el.className = 'fxa'; el.innerHTML = html || '';
@@ -3108,9 +3175,11 @@ function playDeal() {
   fxDone(() => { dealFx = false; });
   const dr = (deck.querySelector('.card:last-child') || deck).getBoundingClientRect(), bw = Math.round(dr.width), box = { left: dr.left, top: dr.top, width: dr.width, height: dr.height };
   const back = () => backHTML(bw, '', G.deckBack);
+  // round 2 on: no shuffle and a quicker deal (the server waits DEAL_MS_NEXT, not DEAL_MS)
+  const quick = (G.round || 1) > 1, T = (ms) => quick ? Math.round(60 + (ms - 850) * 0.45) : ms;
   // 1 · shuffle: two halves split and riffle back together
-  fxLater(300, () => Snd.play('shuffle'));
-  for (let i = 0; i < 8; i++) {
+  if (!quick) fxLater(300, () => Snd.play('shuffle'));
+  for (let i = 0; i < (quick ? 0 : 8); i++) {
     const left = i % 2 === 0, k = i >> 1, el = fxAt(back(), box), dx = left ? -48 : 48, r = left ? -8 : 8;
     const back0 = (200 + k * 70 + (left ? 0 : 35)) / 500;
     fxAnim(el, [{ transform: `translateY(${-k * 2}px)` }, { transform: `translate(${dx}px,${6 - k * 2}px) rotate(${r}deg)`, offset: 0.26 }, { transform: `translate(${dx}px,${6 - k * 2}px) rotate(${r}deg)`, offset: back0 }, { transform: `translateY(${-k * 3}px)`, offset: Math.min(1, back0 + 0.2) }, { transform: `translateY(${-k * 3}px)` }], { duration: 550, delay: 300 });
@@ -3118,11 +3187,11 @@ function playDeal() {
   // 2 · deal: face down, one at a time, round the table in play order
   const n = G.order.length, gap = 800 / (7 * n), mine = G.order.includes(G.me);
   for (let lap = 0; lap < 7; lap++) for (let j = 0; j < n; j++) {
-    const u = G.order[(G.turn + j) % n], t = 850 + (lap * n + j) * gap;
+    const u = G.order[(G.turn + j) % n], t = T(850 + (lap * n + j) * gap);
     // each card is made when it sets off, so no single frame has to build them all
     if (u === G.me && mine) {
       const c = cards[lap]; if (!c) continue;
-      const flipAt = 1700 + lap * 30;
+      const flipAt = T(1700 + lap * 30);
       fxLater(t, () => {
         const tr = c.getBoundingClientRect(), k = tr.width / bw, to = shrinkTo(box, tr, k);
         const el = fxAt(back(), box); const end = `translate(${to.left - box.left}px,${to.top - box.top}px) scale(${k})`;
@@ -3142,17 +3211,17 @@ function playDeal() {
   }
   // 3 · the first card turns up onto the pile
   if (pile) {
-    fxLater(1750, () => {
+    fxLater(T(1750), () => {
       const pr = pile.getBoundingClientRect(), k = pr.width / bw, to = shrinkTo(box, pr, k), el = fxAt(back(), box);
       el.dataset.t = `translate(${to.left - box.left}px,${to.top - box.top}px) scale(${k})`;
       fxAnim(el, [{ transform: 'none' }, { transform: el.dataset.t }], { duration: 150, remove: false });
       fxLater(150, () => flipAway(el, 0));
     });
-    turnUp(pile, 2010);
+    turnUp(pile, T(2010));
   }
-  fxLater(2800, fxSweep);
+  fxLater(T(2800), fxSweep);
   // 4 · who goes first
-  fxLater(2050, () => {
+  fxLater(T(2050), () => {
     dealFx = false;
     const a = avEl(G.order[G.turn]); if (!a) return;
     const ring = fxAt('<i class="fx-ring gold"></i>', a.getBoundingClientRect());
@@ -3278,9 +3347,9 @@ function wireEnd(b) {
   let armed = false, timer = null; const label = b.textContent;
   b.onclick = async () => {
     if (!armed) { armed = true; b.textContent = 'Tap again to end for everyone'; b.classList.add('call'); timer = setTimeout(() => { armed = false; b.textContent = label; b.classList.remove('call'); }, 3000); return; }
-    clearTimeout(timer); b.disabled = true;
-    const r = await send('endGame');
-    armed = false; b.disabled = false; b.textContent = label; b.classList.remove('call');
+    clearTimeout(timer); b.classList.remove('call');
+    const r = await withBusy(b, 'Ending…', () => send('endGame', {}, true));
+    armed = false; if (b.isConnected) b.textContent = label;
     if (!r.ok) toast(r.error || 'Couldn’t end the game');
   };
 }
@@ -3353,7 +3422,8 @@ function renderHand(hand, myTurn, prevScroll, R) {
     if (pwFresh) { const li = hand.length - 1; idx.splice(idx.indexOf(li), 1); const at = G.fresh.kind === 'swap' && swapSlot && swapSlot.round === G.round ? Math.min(swapSlot.k, idx.length) : 0; idx.splice(at, 0, li); }
   }
   handOrder = idx;
-  const wide = isWide(), w = wide ? (window.innerHeight < 820 ? 74 : 88) : window.innerWidth < 370 || window.innerHeight < 760 ? 66 : window.innerHeight >= 800 ? 80 : 74;
+  // computers: short laptop screens (1366×768, 1280×720 and 1920 at 150% leave 600–660 px of page) get smaller cards so the whole hand fits
+  const wh = window.innerHeight, wide = isWide(), w = wide ? (wh < 640 ? 62 : wh < 720 ? 68 : wh < 820 ? 74 : 88) : window.innerWidth < 370 || window.innerHeight < 760 ? 66 : window.innerHeight >= 800 ? 80 : 74;
   if (pendingPlay && pendingPlay.v !== G.v) pendingPlay = null;
   el.innerHTML = idx.map((i, k) => {
     const c = hand[i]; let cls = '';
@@ -3537,6 +3607,7 @@ function pwNudgeHTML() {
 function seatHTML() {
   if (!me || G.practice || !G.pn || !G.order.includes(G.me)) return '';
   return `<section class="seat-ask"><span class="t"><b>A seat opens next round</b><span>Send it to a friend.</span></span>
+    <button class="btn sm seat-copy" id="seatCopy" type="button">${COPY_IC}Copy link</button>
     <a class="btn sm wa-btn" id="seatWa" href="${waHref(shareText(me.name, tagLink(inviteLink(), 'whatsapp')))}" target="_blank" rel="noopener" aria-label="Send the seat on WhatsApp">${WA_IC}Send</a></section>`;
 }
 // joined between rounds: you're in, here's who's here, one button
@@ -3575,16 +3646,30 @@ function overHTML() {
   const askAlerts = pushSupported() && Notification.permission === 'default' && !load('lc-push-asked');
   const rec = recorded && recorded.round === G.round ? recorded : null;
   const keep = (needsKeep() || !!(me && me.pending)) && G.order.includes(G.me);
+  const headH = head('Round ' + (G.round || 1), title, rec ? `<span class="ov-rec">${ICON.trophy}+1${rec.rank ? (rec.unranked ? ' · unranked' : ' · #' + rec.rank + (rec.week ? ' this week' : '')) : ''}</span>` : '');
+  const standH = `<div class="ov-stand"><div class="ov-th"><span>Player</span><span>Round wins</span></div>
+      ${ps.map((u) => `<div class="ov-row">${av(u, 'sm')}<b>${nm(u)}</b><span class="ov-left">${left(u)}</span><span class="ov-n">${G.wins[u] || 0}</span></div>`).join('')}</div>`;
+  const askH = pwNudgeHTML() || seatHTML();
+  const btnsH = `<div class="ov-btns"><button class="btn ov-b" id="overBoard">${ICON.rank || ''}Ranks</button><button class="btn ov-b" id="overChat">${ICON_CHAT}<span id="overChatN">Chat${unread ? ' · ' + (unread > 9 ? '9+' : unread) : ''}</span></button><button class="btn ov-b out" id="overLeave">${LV_ICON.out.replace('width="22" height="22"', 'width="18" height="18"')}Leave</button></div>`;
+  const keepH = keep && emailOn ? keepCardHTML('over', G.winner === G.me) : keep ? `<div class="keep-card" id="keepCard"><span class="t"><b>Keep @${esc(me.name)} yours</b><span>Pick a PIN so you can sign in on another phone.</span></span><button class="btn sm light" id="keepOpen">Pick a PIN</button></div>` : '';
+  const alertH = askAlerts && !keep ? `<div class="alert-ask" id="alertAsk"><span class="t"><b>Get a nudge on your turn?</b><span>Only for your turn and round results.</span></span><button class="btn sm" id="alertNo">Not now</button><button class="btn sm light" id="alertYes">Turn on</button></div>` : '';
+  // computers: two columns, so the email box and the seat link sit beside the results instead of below the fold
+  const side = askH + keepH + alertH;
+  if (isWide() && side.trim()) {
+    return `<div class="sheet over-sheet"><div class="sheet-card ov-wide" role="dialog" aria-labelledby="winT">
+    ${headH}
+    <div class="ov-cols"><div class="ov-l">${standH}${readyHTML()}${btnsH}</div><div class="ov-r">${keepH}${askH}${alertH}</div></div>
+  </div></div>`;
+  }
   return `<div class="sheet over-sheet"><div class="sheet-card" role="dialog" aria-labelledby="winT">
     <span class="grab" aria-hidden="true"></span>
-    ${head('Round ' + (G.round || 1), title, rec ? `<span class="ov-rec">${ICON.trophy}+1${rec.rank ? ' · #' + rec.rank + (rec.week ? ' this week' : '') : ''}</span>` : '')}
-    <div class="ov-stand"><div class="ov-th"><span>Player</span><span>Round wins</span></div>
-      ${ps.map((u) => `<div class="ov-row">${av(u, 'sm')}<b>${nm(u)}</b><span class="ov-left">${left(u)}</span><span class="ov-n">${G.wins[u] || 0}</span></div>`).join('')}</div>
-    ${pwNudgeHTML() || seatHTML()}
+    ${headH}
+    ${standH}
+    ${askH}
     ${readyHTML()}
-    <div class="ov-btns"><button class="btn ov-b" id="overBoard">${ICON.rank || ''}Ranks</button><button class="btn ov-b" id="overChat">${ICON_CHAT}<span id="overChatN">Chat${unread ? ' · ' + (unread > 9 ? '9+' : unread) : ''}</span></button><button class="btn ov-b out" id="overLeave">${LV_ICON.out.replace('width="22" height="22"', 'width="18" height="18"')}Leave</button></div>
-    ${keep && emailOn ? keepCardHTML('over', G.winner === G.me) : keep ? `<div class="keep-card" id="keepCard"><span class="t"><b>Keep @${esc(me.name)} yours</b><span>Pick a PIN so you can sign in on another phone.</span></span><button class="btn sm light" id="keepOpen">Pick a PIN</button></div>` : ''}
-    ${askAlerts && !keep ? `<div class="alert-ask" id="alertAsk"><span class="t"><b>Get a nudge on your turn?</b><span>Only for your turn and round results.</span></span><button class="btn sm" id="alertNo">Not now</button><button class="btn sm light" id="alertYes">Turn on</button></div>` : ''}
+    ${btnsH}
+    ${keepH}
+    ${alertH}
   </div></div>`;
 }
 
@@ -3689,15 +3774,16 @@ $('#fbBody').addEventListener('submit', async (e) => {
   if (e.target.id === 'fbForm') {
     const text = $('#fbText').value.trim();
     if (text.length < 2) { $('#fbErr').textContent = 'Write a few words first.'; return; }
-    const b = e.target.querySelector('[type=submit]'); b.disabled = true;
-    const r = await send('fbSend', { kind: fbKind, text }, true);
-    b.disabled = false;
+    const b = e.target.querySelector('[type=submit]');
+    const r = await withBusy(b, 'Sending…', () => send('fbSend', { kind: fbKind, text }, true));
+    if (r.net) return;
     if (!r.ok) { $('#fbErr').textContent = r.error || 'Couldn’t send. Try again.'; return; }
     fbDraft = ''; fbItems.unshift(r.item); fbView = 'thread'; fbOpenId = r.item.id; renderFb();
     toast('Sent. The admin gets it straight away.');
   } else if (e.target.id === 'fbReplyForm') {
     const inp = $('#fbReply'), text = inp.value.trim(); if (!text) return;
-    const r = await send('fbReply', { id: fbOpenId, text }, true);
+    const r = await withBusy(e.target.querySelector('[type=submit]'), 'Sending…', () => send('fbReply', { id: fbOpenId, text }, true));
+    if (r.net) return;
     if (!r.ok) { toast(r.error || 'Couldn’t send. Try again.'); return; }
     fbItems = fbItems.map((x) => (x.id === r.item.id ? r.item : x)); renderFb();
   }
@@ -4113,9 +4199,14 @@ function startPractice() {
   practice = { s, bots, level: prOpts.level, coach: !!prOpts.coach, seen: new Set(), hint: null, timer: null, extra: [] };
   curCode = PRACTICE; G = null; seenV = -1; lastTopV = -1; armedCall = false; chatMsgs = []; unread = 0; recorded = null;
   show('game'); setHash(''); $('#gCode').textContent = 'Practice';
-  E.dealRound(s, ['you', ...bots.map((b) => b.id)], practicePowers()); s.turnAt += DEAL_MS_C; s.v++;
-  practiceStat(); track('practice_started', { bots: bots.length, first_time: !load('lc-coach-done') });
-  practiceEmit();
+  // the table shows at once; the deal is built after that paint, so the tap answers fast on a slow phone
+  const p = practice;
+  requestAnimationFrame(() => setTimeout(() => {
+    if (practice !== p) return;
+    E.dealRound(s, ['you', ...bots.map((b) => b.id)], practicePowers()); s.turnAt += dealWait(s); s.v++;
+    practiceStat(); track('practice_started', { bots: bots.length, first_time: !load('lc-coach-done') });
+    practiceEmit();
+  }, 0));
 }
 function practicePowers() {
   const f = myRefs, lvl = f && f.email && f.level ? f.level.id : null;
@@ -4156,7 +4247,7 @@ function practiceAct(ev, d) {
   else if (ev === 'pass') ok = E.applyPass(s, 'you');
   else if (ev === 'lateCall') ok = E.applyLateCall(s, 'you', s.unsafeV);
   else if (ev === 'catch') ok = !!s.unsafe && s.unsafe !== 'you' && E.applyCatch(s, 'you', s.unsafe, s.unsafeV);
-  else if (ev === 'start') { if (s.status !== 'playing') { E.dealRound(s, ['you', ...practice.bots.map((b) => b.id)], practicePowers()); s.turnAt += DEAL_MS_C; ok = true; practiceStat(); } }
+  else if (ev === 'start') { if (s.status !== 'playing') { E.dealRound(s, ['you', ...practice.bots.map((b) => b.id)], practicePowers()); s.turnAt += dealWait(s); ok = true; practiceStat(); } }
   else if (ev === 'power') ok = E.applyPower(s, 'you', d.kind, d.i);
   else if (ev === 'away' || ev === 'leave') { endPractice(); return { ok: true }; }
   else return { ok: false };
@@ -4328,31 +4419,34 @@ function tableCardHTML(t) {
   return `<section class="frt"><div class="frt-top"><span class="stack-av" aria-hidden="true">${t.players.slice(0, 3).map((p) => avatarFor(p.key, p.name, { av: p.av })).join('')}</span><span class="t"><b>${title}</b><span>${who} · ${when}</span></span></div>
     <div class="frt-btns">${t.full ? '<span class="note">Table full</span>' : mid ? `<button class="btn" data-frwatch="${esc(t.code)}">Watch</button><button class="btn gold" data-frin="${esc(t.code)}">Count me in</button>` : `<button class="btn gold" data-frjoin="${esc(t.code)}" style="grid-column:1/-1">Join</button>`}</div></section>`;
 }
-const friendRow = (f, btn) => `<button type="button" class="frrow" data-frprof="${esc(f.key)}">${avatarFor(f.key, f.name, { av: f.av, online: f.status === 'offline' ? undefined : true })}<span class="t"><b>${esc(f.name)}</b><span class="${f.status === 'offline' ? '' : 'live'}">${f.status === 'online' ? 'Online' : f.status === 'playing' ? 'Playing' : sinceText(f.lastGame)}</span></span>${btn || ''}</button>`;
-// Home: friends who are playing, then online; or one button to open a table and ping them all
+// the row opens the profile; an action (Invite) is its own button beside it, so keyboards and screen readers reach both
+const friendRow = (f, btn) => `${btn ? '<div class="frrow-w">' : ''}<button type="button" class="frrow" data-frprof="${esc(f.key)}">${avatarFor(f.key, f.name, { av: f.av, online: f.status === 'offline' ? undefined : true })}<span class="t"><b>${esc(f.name)}</b><span class="${f.status === 'offline' ? '' : 'live'}">${f.status === 'online' ? 'Online' : f.status === 'playing' ? 'Playing' : sinceText(f.lastGame)}</span></span></button>${btn ? `${btn}</div>` : ''}`;
+// Home, under the Now card: a friend request as one slim line, who else is on as one line, and the people you just
+// played with (only those who aren't friends yet) as one card. Tables of friends playing are the Now card itself.
 async function paintFriendStrip() {
   const box = $('#frStrip'); if (!box) return;
   if (!me || offline || (last && !last.mine)) { box.innerHTML = ''; return; }
   const seq = ++stripSeq; // Home can paint twice in a row: only the latest one draws
+  const before = homeKind();
   const f = await loadFriends(); if (!f || view !== 'home' || homeTab !== 'play' || seq !== stripSeq) return;
-  const tables = friendTables(f.friends), online = f.friends.filter((x) => x.status === 'online');
+  if (homeKind() !== before) paintNow(); // friends playing or all offline changes the Now card
+  const k = homeKind(), shownTable = k === 'friends' ? friendTables(f.friends)[0] : null;
+  const others = f.friends.filter((x) => x.status !== 'offline' && !(shownTable && x.table && x.table.code === shownTable.code));
   let html = '';
-  if (f.incoming.length) html += `<button type="button" class="frreq" id="frReqHome"><span class="stack-av" aria-hidden="true">${f.incoming.slice(0, 2).map((x) => avatarFor(x.key, x.name, { av: x.av })).join('')}</span><span class="t"><b>${f.incoming.length === 1 ? esc(f.incoming[0].name) + ' wants to be friends' : f.incoming.length + ' friend requests'}</b><span>Tap to answer</span></span><span class="hchev" aria-hidden="true">›</span></button>`;
-  if (f.friends.length) {
-    const n = tables.reduce((a, t) => a + t.friends.length, 0) + online.length;
-    html += `<div class="frhead"><p class="eyebrow">Friends${n ? ' · ' + n + ' on now' : ''}</p><a href="#friends" class="lnk2" id="frAll">See all</a></div>`;
-    html += tables.slice(0, 2).map(tableCardHTML).join('');
-    html += online.slice(0, tables.length ? 1 : 2).map((x) => friendRow(x, `<span class="btn sm light" data-frinv="${esc(x.key)}">Invite</span>`)).join('');
-    if (!tables.length && !(last && last.mine)) html += `<button class="btn block frping" id="frOpen">${FR_IC.bell}Open a table and ping ${f.friends.length} friend${f.friends.length === 1 ? '' : 's'}</button>`;
-  }
+  if (f.incoming.length) { const x = f.incoming[0];
+    html += `<div class="frslim" role="status">${avatarFor(x.key, x.name, { av: x.av, size: 'sm' })}<span class="t"><b>${esc(x.name)}</b> wants to be friends${f.incoming.length > 1 ? ` <span class="note">+${f.incoming.length - 1} more</span>` : ''}</span><button class="btn sm" data-fracc="${esc(x.key)}">Accept</button><button class="x" type="button" data-frno="${esc(x.key)}" aria-label="Not now">✕</button></div>`; }
+  if (others.length && k !== 'nobody') { const x = others[0];
+    html += `<button type="button" class="frline" id="frAll">${avatarFor(x.key, x.name, { av: x.av, size: 'sm', online: true })}<span class="t"><b>${esc(x.name)} is ${x.status === 'playing' ? 'playing' : 'online'}</b>${others.length > 1 ? `<span>and ${others.length - 1} more friend${others.length === 2 ? '' : 's'}</span>` : ''}</span><span class="lnk2">See all</span></button>`; }
   box.innerHTML = html;
   const pw = await send('playedWith', {}, true);
   if (!pw.ok || view !== 'home' || homeTab !== 'play' || seq !== stripSeq) return;
-  const fresh = pw.list.filter((x) => x.state !== 'friends' && x.last > Number(load('lc-pw-hide') || 0));
   for (const x of pw.list) noteAv(x.name, x.av);
-  if (fresh.length) box.insertAdjacentHTML('afterbegin', `<section class="frpw" aria-labelledby="pwT"><div class="frhead"><b id="pwT">People you played with</b><button class="x" id="pwX" type="button" aria-label="Hide for now">✕</button></div>
-    <p class="note" style="margin:0">Add them to see when they’re playing and join in one tap.</p>
-    ${pw.list.filter((x) => x.last > Number(load('lc-pw-hide') || 0)).slice(0, 4).map((x) => `<div class="frrow">${avatarFor(x.key, x.name, { av: x.av })}<span class="t"><b>${esc(x.name)}</b><span>${esc(daysAgoText(x.last))}</span></span>${playedBtn(x)}</div>`).join('')}</section>`);
+  const fresh = pw.list.filter((x) => x.state === 'none' && x.last > Number(load('lc-pw-hide') || 0)).slice(0, 4);
+  if (!fresh.length) return;
+  const names = fresh.length === 1 ? esc(fresh[0].name) : fresh.length === 2 ? `${esc(fresh[0].name)} and ${esc(fresh[1].name)}` : `${esc(fresh[0].name)}, ${esc(fresh[1].name)} and ${fresh.length - 2} more`;
+  box.insertAdjacentHTML('beforeend', `<section class="frpw" aria-labelledby="pwT"><div class="frhead"><span class="stack-av" aria-hidden="true">${fresh.slice(0, 3).map((x) => avatarFor(x.key, x.name, { av: x.av, size: 'sm' })).join('')}</span><span class="t"><b id="pwT">Add ${names}?</b><span>See when they’re playing and join in one tap.</span></span><button class="x" id="pwX" type="button" aria-label="Hide for now">✕</button></div>
+    <div class="frpw-btns"><button class="btn" id="pwAll" data-keys="${esc(fresh.map((x) => x.key).join(','))}">${fresh.length === 1 ? 'Add friend' : fresh.length === 2 ? 'Add both' : `Add all ${fresh.length}`}</button>${fresh.length > 1 ? '<button class="btn" id="pwChoose">Choose</button>' : ''}</div>
+    <div class="frpw-list" id="pwList" hidden>${fresh.map((x) => `<div class="frrow">${avatarFor(x.key, x.name, { av: x.av })}<span class="t"><b>${esc(x.name)}</b><span>${esc(daysAgoText(x.last))}</span></span>${playedBtn(x)}</div>`).join('')}</div></section>`);
 }
 const playedBtn = (x) => x.state === 'friends' ? '<span class="chip-ok">Friends ✓</span>' : x.state === 'requested' ? '<span class="chip-wait">Requested</span>' : x.state === 'incoming' ? `<button class="btn sm gold" data-fracc="${esc(x.key)}">Accept</button>` : `<button class="btn sm gold" data-fradd="${esc(x.key)}">Add friend</button>`;
 // the Friends tab
@@ -4365,7 +4459,7 @@ async function paintFriendsTab() {
   box.innerHTML = `<h1 class="fr-h1">Friends</h1>
     ${req ? `<section class="frsec"><p class="eyebrow">Requests</p>${req}</section>` : ''}
     ${tables.length ? `<section class="frsec"><p class="eyebrow">Playing now</p>${tables.map(tableCardHTML).join('')}</section>` : ''}
-    ${online.length ? `<section class="frsec"><p class="eyebrow">Online</p>${online.map((x) => friendRow(x, `<span class="btn sm gold" data-frinv="${esc(x.key)}">Invite</span>`)).join('')}</section>` : ''}
+    ${online.length ? `<section class="frsec"><p class="eyebrow">Online</p>${online.map((x) => friendRow(x, `<button type="button" class="btn sm gold" data-frinv="${esc(x.key)}" aria-label="Invite ${esc(x.name)} to your table">Invite</button>`)).join('')}</section>` : ''}
     ${off.length ? `<section class="frsec"><p class="eyebrow">Offline · ${off.length}</p>${off.map((x) => friendRow(x)).join('')}</section>` : ''}
     ${!f.friends.length && !req ? `<section class="frempty"><b>No friends yet</b><p>After you play with someone, add them from Home. Friends see when each other are playing and join in one tap.</p></section>` : ''}
     <button class="btn block" id="frShare">${HI.wa}Bring someone new: share your link</button>`;
@@ -4390,11 +4484,26 @@ async function openProfile(key) {
     ${stats}${p.lastTogether ? `<p class="note" style="text-align:center;margin:0">You last played together ${esc(daysAgoText(p.lastTogether))}.</p>` : ''}${actions}`;
   $('#frSheet').hidden = false;
   const on = (id, fn) => { const el = $('#' + id); if (el) el.onclick = fn; };
-  on('prInvite', async () => { const x = await send('ping', { key: p.key }, true); toast(x.ok ? `${p.name} has been pinged` : x.error || 'Couldn’t ping them.'); if (x.ok && !(last && last.mine)) createTable('friends'); });
-  on('prMute', async () => { await send('friendMute', { key: p.key, on: !p.muted }, true); frData = null; openProfile(p.key); });
-  on('prUnfriend', async () => { await send('friendRemove', { key: p.key }, true); frData = null; $('#frSheet').hidden = true; toast(`${p.name} is no longer a friend`); rerenderFriends(); });
-  on('prBlock', async () => { await send('friendBlock', { key: p.key }, true); frData = null; $('#frSheet').hidden = true; toast(`You blocked ${p.name}`); rerenderFriends(); });
-  on('prUnblock', async () => { await send('friendBlock', { key: p.key, on: false }, true); $('#frSheet').hidden = true; toast(`${p.name} is unblocked`); });
+  // every button here waits on the server: it shows it's working at once, and says what went wrong right here
+  const act = (id, verb, ev, data, done) => on(id, async () => {
+    const b = $('#' + id), x = await withBusy(b, verb, () => send(ev, data, true));
+    if (x.busy || x.net) return;
+    if (!x.ok) { frErr(b, x.error || 'That didn’t work. Try again.'); return; }
+    done(x);
+  });
+  act('prInvite', 'Pinging…', 'ping', { key: p.key }, () => { toast(`${p.name} has been pinged`); $('#frSheet').hidden = true; if (!(last && last.mine)) createTable('friends'); });
+  act('prMute', p.muted ? 'Unmuting…' : 'Muting…', 'friendMute', { key: p.key, on: !p.muted }, () => { frData = null; openProfile(p.key); });
+  act('prUnfriend', 'Removing…', 'friendRemove', { key: p.key }, () => { frData = null; $('#frSheet').hidden = true; toast(`${p.name} is no longer a friend`); rerenderFriends(); });
+  act('prBlock', 'Blocking…', 'friendBlock', { key: p.key }, () => { frData = null; $('#frSheet').hidden = true; toast(`You blocked ${p.name}`); rerenderFriends(); });
+  act('prUnblock', 'Unblocking…', 'friendBlock', { key: p.key, on: false }, () => { $('#frSheet').hidden = true; toast(`${p.name} is unblocked`); });
+}
+// a failed friends action says why next to the button that was tapped, not only in a toast
+function frErr(btn, msg) {
+  const box = btn && btn.isConnected && btn.closest('.frrow, .frt, .frpw, .sheet-card, .frsec');
+  if (!box) { toast(msg); return; }
+  box.querySelectorAll('.fr-err').forEach((x) => x.remove());
+  const p = document.createElement('p'); p.className = 'err fr-err'; p.setAttribute('role', 'alert'); p.textContent = msg;
+  (btn.closest('.frrow') || btn).insertAdjacentElement('afterend', p);
 }
 function rerenderFriends() { if (view !== 'home') return; if (homeTab === 'friends') paintFriendsTab(); else if (homeTab === 'play') paintFriendStrip(); else paintYou(); }
 // a request answered with Accept: you're friends; ask for pings while it matters
@@ -4406,12 +4515,14 @@ function friendsNowSheet(x) {
     ${!pushOn && pushSupported() ? `<section class="frcard"><b>Get a ping when a friend opens a table?</b><p class="note" style="margin:0">On your phone’s lock screen, even when Last Card is closed. At most 3 a day from each friend.</p><button class="btn gold block" id="frPushOn">Turn on pings</button></section><button class="linkbtn muted" data-close="frSheet" style="align-self:center;min-height:44px">Not now</button>`
       : `<button class="btn gold block" data-close="frSheet">Done</button>`}`;
   $('#frSheet').hidden = false;
-  const b = $('#frPushOn'); if (b) b.onclick = async () => { const ok = await enablePush(); track('friend_pings_asked', { on: !!ok }); $('#frSheet').hidden = true; toast(ok ? 'Pings are on' : Notification.permission === 'denied' ? 'Alerts are blocked in your browser settings for this site.' : 'Couldn’t turn on pings.'); };
+  const b = $('#frPushOn'); if (b) b.onclick = async () => { const ok = await withBusy(b, 'Turning on…', () => enablePush()); track('friend_pings_asked', { on: !!ok }); $('#frSheet').hidden = true; toast(ok ? 'Pings are on' : Notification.permission === 'denied' ? 'Alerts are blocked in your browser settings for this site.' : 'Couldn’t turn on pings.'); };
 }
-async function answerRequest(key, accept) {
+async function answerRequest(key, accept, btn) {
   $$(`[data-frsee="${key}"]`).forEach((b) => b.closest('.toast').remove());
-  const r = await send('friendAnswer', { key, accept }, true);
-  if (!r.ok) { toast(r.error || 'That request has ended.'); frData = null; rerenderFriends(); return; }
+  const r = await withBusy(btn, accept ? 'Accepting…' : 'Declining…', () => send('friendAnswer', { key, accept }, true));
+  if (r.busy) return;
+  if (!r.ok) { if (r.net) return; frErr(btn, r.error || 'That request has ended.'); frData = null; setTimeout(rerenderFriends, 1500); return; }
+  if (btn && btn.closest('.sheet-card')) $('#frSheet').hidden = true;
   const x = (frData && frData.incoming.find((y) => y.key === key)) || { key, name: key };
   frData = null; rerenderFriends();
   if (accept) friendsNowSheet(x);
@@ -4424,8 +4535,8 @@ function requestSheet(x) {
     <button class="btn gold block" id="rqYes">Accept</button><button class="btn block" id="rqNo">Not now</button>
     <p class="note" style="text-align:center;margin:0">“Not now” is quiet: ${esc(x.name)} isn’t told.</p>`;
   $('#frSheet').hidden = false;
-  $('#rqYes').onclick = () => { $('#frSheet').hidden = true; answerRequest(x.key, true); };
-  $('#rqNo').onclick = () => { $('#frSheet').hidden = true; answerRequest(x.key, false); };
+  $('#rqYes').onclick = () => answerRequest(x.key, true, $('#rqYes'));
+  $('#rqNo').onclick = () => answerRequest(x.key, false, $('#rqNo'));
 }
 // the avatar picker: at sign-up, and from your profile
 function openAvatarPicker(at) {
@@ -4441,8 +4552,9 @@ function openAvatarPicker(at) {
       <button class="btn gold block" id="avSave">${at === 'signup' ? `Continue as @${esc(me.name)}` : 'Save'}</button>`;
     card.querySelectorAll('[data-avpick]').forEach((b) => { b.onclick = () => { pick = b.dataset.avpick; paint(); }; });
     $('#avSave').onclick = async () => {
-      const r = await send('setProfile', { av: pick, at }, true);
-      if (!r.ok) { toast(r.error || 'Couldn’t save that.'); return; }
+      const r = await withBusy($('#avSave'), 'Saving…', () => send('setProfile', { av: pick, at }, true));
+      if (r.busy || r.net) return;
+      if (!r.ok) { frErr($('#avSave'), r.error || 'Couldn’t save that. Try again.'); return; }
       me.av = r.av; noteAv(me.name, r.av); saveMe(); $('#frSheet').hidden = true;
       if (view === 'home') showHome(homeTab); else if (G) render();
     };
@@ -4462,24 +4574,46 @@ function pingedHTML(link) {
 document.addEventListener('click', async (e) => {
   const t = (sel) => e.target.closest(sel);
   let el;
-  if ((el = t('[data-fradd]'))) { e.preventDefault(); e.stopPropagation(); el.disabled = true; const r = await send('friendAsk', { key: el.dataset.fradd }, true); if (!r.ok) { toast(r.error || 'Couldn’t send that.'); el.disabled = false; return; } el.outerHTML = r.state === 'friends' ? '<span class="chip-ok">Friends ✓</span>' : '<span class="chip-wait">Requested</span>'; if (r.state === 'friends') frData = null; return; }
-  if ((el = t('[data-fracc]'))) { e.preventDefault(); e.stopPropagation(); $('#frSheet').hidden = true; answerRequest(el.dataset.fracc, true); return; }
-  if ((el = t('[data-frno]'))) { e.preventDefault(); e.stopPropagation(); answerRequest(el.dataset.frno, false); return; }
+  if ((el = t('[data-fradd]'))) {
+    e.preventDefault(); e.stopPropagation();
+    const r = await withBusy(el, 'Sending…', () => send('friendAsk', { key: el.dataset.fradd }, true));
+    if (r.busy || r.net) return;
+    if (!r.ok) { frErr(el, r.error || 'Couldn’t send that. Try again.'); return; }
+    el.outerHTML = r.state === 'friends' ? '<span class="chip-ok">Friends ✓</span>' : '<span class="chip-wait">Requested</span>'; if (r.state === 'friends') frData = null; return;
+  }
+  if ((el = t('[data-fracc]'))) { e.preventDefault(); e.stopPropagation(); answerRequest(el.dataset.fracc, true, el); return; }
+  if ((el = t('[data-frno]'))) { e.preventDefault(); e.stopPropagation(); answerRequest(el.dataset.frno, false, el); return; }
   if ((el = t('[data-frwatch],[data-frin],[data-frjoin]'))) {
     e.preventDefault(); e.stopPropagation();
     const code = el.dataset.frwatch || el.dataset.frin || el.dataset.frjoin, watch = !!el.dataset.frwatch;
-    const r = await send('join', { code, via: 'friends', watch }, true);
+    const r = await withBusy(el, watch ? 'Opening…' : 'Joining…', () => send('join', { code, via: 'friends', watch }, true));
+    if (r.busy || r.net) return;
     if (r.ok) { if (el.dataset.frin) send('countMeIn', {}, true).catch(() => {}); enterGame(code); }
     else if (r.needEmail) emailGateOpen(r, async () => { const x = await send('join', { code, via: 'friends', watch }, true); if (x.ok) enterGame(code); });
     else if (r.waiting) toast(`Asked ${r.host} to let you in`);
-    else toast(r.error || 'Couldn’t join.');
+    else frErr(el, r.error || 'Couldn’t join. Try again.');
     return;
   }
-  if ((el = t('[data-frinv]'))) { e.preventDefault(); e.stopPropagation(); const r = await send('ping', { key: el.dataset.frinv }, true); toast(r.ok ? 'Pinged' : r.error || 'Couldn’t ping.'); if (r.ok && !(last && last.mine)) createTable('friends'); return; }
+  if ((el = t('[data-frinv]'))) {
+    e.preventDefault(); e.stopPropagation();
+    const r = await withBusy(el, 'Pinging…', () => send('ping', { key: el.dataset.frinv }, true));
+    if (r.busy || r.net) return;
+    if (!r.ok) { frErr(el, r.error || 'Couldn’t ping. Try again.'); return; }
+    el.outerHTML = '<span class="chip-ok">Pinged ✓</span>'; if (!(last && last.mine)) createTable('friends'); return;
+  }
   if ((el = t('[data-frprof]'))) { e.preventDefault(); openProfile(el.dataset.frprof); return; }
   if ((el = t('[data-frsee]'))) { const x = frAsks.get(el.dataset.frsee); el.closest('.toast').remove(); if (x) requestSheet(x); return; }
   if ((el = t('[data-ftjoin]'))) { el.closest('.toast').remove(); send('pingOpened', { from: 'app' }); openTable(el.dataset.ftjoin, 'ping'); return; }
-  if (t('#frOpen')) { createTable('friends'); return; }
+  if ((el = t('#frOpen'))) { createTable('friends', el); return; }
+  if ((el = t('#pwAll'))) {
+    const keys = el.dataset.keys.split(',');
+    const rs = await withBusy(el, 'Sending…', () => Promise.all(keys.map((k) => send('friendAsk', { key: k }, true))));
+    if (!Array.isArray(rs)) return;
+    const bad = rs.find((r) => !r.ok);
+    if (bad) { frErr(el, bad.error || 'Couldn’t send all of them. Try again.'); return; }
+    el.closest('.frpw').outerHTML = `<p class="note frsent" role="status">Sent. You’ll see them under Friends once they accept.</p>`; frData = null; return;
+  }
+  if ((el = t('#pwChoose'))) { const l = $('#pwList'); l.hidden = !l.hidden; el.textContent = l.hidden ? 'Choose' : 'Hide'; return; }
   if (t('#frReqHome')) { const f = await loadFriends(); if (f && f.incoming[0]) requestSheet(f.incoming[0]); return; }
   if (t('#frShare')) { openInviteSheet('friends'); return; }
   if (t('#pwX')) { store('lc-pw-hide', String(Date.now())); const x = $('.frpw'); if (x) x.remove(); return; }
@@ -4495,4 +4629,10 @@ socket.on('friendTable', (x) => {
   if (view === 'home') rerenderFriends();
 });
 if (/[?&]src=fping\b/.test(location.search)) { const once = () => { send('pingOpened', { from: 'push' }); if (socket.off) socket.off('connect', once); }; if (socket.connected) once(); else socket.on('connect', once); }
+// paint Home from what this phone already knows, before the server answers (waking it can take a second or more)
+if (!hashCode() && !pathSlug() && !location.hash && view === 'home' && !ready) {
+  try { const c = JSON.parse(load('lc-last-c') || 'null'); if (c && me && c.key === me.key && Date.now() - c.at < 10 * 60000) last = c.last; } catch (e) {}
+  try { const m = JSON.parse(load('lc-stats-c') || 'null'); if (m && me && m.key === me.key) myStats = { wins: m.wins, played: m.played, rank: m.rank, at: 0 }; } catch (e) {}
+  try { showHome(); } catch (e) { setTimeout(() => { throw e; }); }
+}
 })();

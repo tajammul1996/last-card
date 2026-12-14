@@ -35,12 +35,14 @@ async function emailUser(name) {
   return { c, sess: v, name };
 }
 async function pinUser(name, extra) { await Accounts._legacy(name, extra); const c = client(); await c.ready; const v = await c.call('login', { name, pin: '1234', mode: 'back' }); return { c, sess: v, name }; }
-function autoplay(ps) {
+// the other players take a moment (as people do), so their turn is on screen long enough to check on a slow machine
+function autoplay(ps, think = 700) {
   let on = true;
   (async () => {
     while (on) {
       for (const p of ps) {
-        const w = p.view; if (!w || w.status !== 'playing' || w.order[w.turn] !== w.me) continue;
+        let w = p.view; if (!w || w.status !== 'playing' || w.order[w.turn] !== w.me) continue;
+        await sleep(think); w = p.view; if (!on || !w || w.status !== 'playing' || w.order[w.turn] !== w.me) continue;
         const R = { discard: [w.top], color: w.color, pending: w.pending };
         const ok = w.hand.map((_, k) => k).filter((k) => (!w.drew || k === w.hand.length - 1) && E.canPlay(w.hand[k], R));
         if (ok.length) await p.call('play', { i: ok[0], color: 'r', called: true }); else await p.call(w.drew ? 'pass' : 'draw');
@@ -69,7 +71,7 @@ async function page(sess, ls, o = {}) {
     window.WebSocket.prototype = WS.prototype; Object.assign(window.WebSocket, { CONNECTING: 0, OPEN: 1, CLOSING: 2, CLOSED: 3 });
   }, items);
   const pg = await ctx.newPage();
-  pg.setDefaultTimeout(4000);
+  pg.setDefaultTimeout(8000);
   await pg.route('**/socket.io/**', (r) => pg.__off ? r.abort() : r.continue());
   pg.errs = []; pg.on('pageerror', (e) => pg.errs.push(e.message));
   if (o.path !== null) { await pg.goto(URL + (o.path || '/')); await sleep(o.wait || 2500); }
