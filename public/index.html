@@ -92,7 +92,7 @@ h1,h2,h3{font-family:var(--display);font-weight:800;margin:0;text-wrap:balance}
 .knock-pill{padding:6px 14px;border-radius:999px;background:var(--fill);color:var(--soft);font-size:0.875rem;font-weight:700}
 .knock-card{display:flex;flex-direction:column;gap:10px;padding:18px;border-radius:20px;background:var(--panel);border:1px solid var(--line-2)}
 .knock-card p{margin:0}
-.toast .tbtn{margin-left:10px;padding:6px 12px;border-radius:999px;background:var(--gold);color:var(--gold-ink);font-weight:800;font-size:0.875rem;pointer-events:auto}
+.toast .tbtn{margin-left:10px;min-height:44px;min-width:64px;padding:10px 16px;border-radius:999px;background:var(--gold);color:var(--gold-ink);font-weight:800;font-size:0.875rem;pointer-events:auto}
 
 .keep-card{display:flex;align-items:center;gap:12px;padding:14px 16px;border-radius:16px;border:1px dashed var(--gold-edge)}
 .keep-card .t{flex:1;min-width:0;display:flex;flex-direction:column;gap:2px}.keep-card .t b{font-size:0.9375rem}.keep-card .t span{font-size:0.8125rem;color:var(--muted)}
@@ -1537,6 +1537,7 @@ html:not(.booted) #home,html:not(.booted) #tabbar{display:none}
 .frt-btns{display:grid;grid-template-columns:1fr 1fr;gap:10px}
 .frt-btns .btn{min-height:48px}
 .frrow{display:flex;align-items:center;gap:12px;min-height:60px;padding:8px 12px;border-radius:16px;background:rgba(245,239,227,.05);border:0;color:inherit;font:inherit;text-align:left;width:100%;cursor:pointer;box-sizing:border-box}
+.frrow-w{position:relative;display:flex;align-items:center}.frrow-w .frrow{padding-right:104px}.frrow-w>.btn.sm{position:absolute;right:12px;top:50%;transform:translateY(-50%);min-height:44px}.frrow-w>.chip-ok{position:absolute;right:12px}
 .frrow .btn.sm{flex:none}
 .frreq{display:flex;align-items:center;gap:12px;min-height:60px;padding:10px 14px;border-radius:16px;background:rgba(255,201,74,.1);border:1px solid rgba(255,201,74,.45);color:inherit;font:inherit;text-align:left;width:100%;cursor:pointer}
 .frping{display:flex;align-items:center;justify-content:center;gap:10px;min-height:52px;border:2px solid rgba(255,201,74,.55);background:transparent;color:var(--gold)}
@@ -1801,6 +1802,7 @@ html:not(.booted) #home,html:not(.booted) #tabbar{display:none}
 
 <!-- ============ GAME ============ -->
 <div id="game" class="screen" hidden>
+  <h1 class="sr" id="gH1">Card table</h1>
   <header class="tbar">
     <button class="iconbtn" id="gAdmBack" aria-label="Back to admin" hidden><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M15 18l-6-6 6-6"/></svg></button>
     <button class="iconbtn" id="menuBtn" aria-label="Table menu"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" aria-hidden="true"><path d="M4 7h16M4 12h16M4 17h16"/></svg><i class="dot" id="menuBtnDot" hidden></i></button>
@@ -1819,7 +1821,7 @@ html:not(.booted) #home,html:not(.booted) #tabbar{display:none}
   </div>
   <div class="coach" id="coach" role="status" hidden><p id="coachText"></p><button class="btn sm light" id="coachOk" type="button">Got it</button></div>
   <div class="game-body">
-    <div class="game-main" id="gMain"></div>
+    <main class="game-main" id="gMain" aria-labelledby="gH1"></main>
     <aside class="chat" id="chat" aria-labelledby="chatTitle">
       <div class="chat-head"><h2 id="chatTitle">Table chat</h2><button class="btn sm" id="chatClose">Close</button></div>
       <div class="msgs" id="msgs" aria-live="polite" tabindex="0" aria-label="Chat messages"></div>

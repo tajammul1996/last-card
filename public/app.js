@@ -6,6 +6,19 @@ const $$ = (s) => [...document.querySelectorAll(s)];
 const esc = (s) => String(s == null ? '' : s).replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
 function store(k, v) { try { localStorage.setItem(k, v); } catch (e) {} }
 function load(k) { try { return localStorage.getItem(k) || ''; } catch (e) { return ''; } }
+// Chrome 83 and older throw "Partial keyframes are not supported" unless every keyframe lists the same properties.
+// There (only there), such an animation becomes one with no effect and the same timing, so what waits on it still runs.
+const oldChrome = ((navigator.userAgent.match(/Chrome\/(\d+)/) || [])[1] | 0) > 0 && ((navigator.userAgent.match(/Chrome\/(\d+)/) || [])[1] | 0) < 84;
+if (oldChrome && window.Element && Element.prototype.animate && !Element.prototype.animate.lcSafe) {
+  const orig = Element.prototype.animate;
+  const safe = function (frames, opts) {
+    try { return orig.call(this, frames, opts); } catch (e) {
+      const o = typeof opts === 'number' ? { duration: opts } : opts || {};
+      return orig.call(this, [{}, {}], { duration: +o.duration || 0, delay: +o.delay || 0 });
+    }
+  };
+  safe.lcSafe = true; Element.prototype.animate = safe;
+}
 const ICON = {
   back: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M15 18l-6-6 6-6"/></svg>',
   share: '<svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="18" cy="5" r="3"/><circle cx="6" cy="12" r="3"/><circle cx="18" cy="19" r="3"/><path d="M8.6 13.5l6.8 4M15.4 6.5l-6.8 4"/></svg>',
@@ -170,7 +183,11 @@ function toast(msg, kind, html) {
   if (html) el.innerHTML = html; else el.textContent = msg;
   const box = $('#toasts'); toastSpot(); box.appendChild(el);
   while (box.children.length > (view === 'game' ? 1 : 3)) box.firstChild.remove();
-  setTimeout(() => el.remove(), kind === 'admalert' || kind === 'fbreply' ? 9000 : kind === 'away' ? 7000 : kind === 'win' ? 4200 : kind === 'chatmsg' ? 4000 : 2800);
+  // a toast with a button stays long enough to use, and stays while a finger or the keyboard is on it
+  const ms = html && /class="tbtn"/.test(html) ? 15000 : kind === 'admalert' || kind === 'fbreply' ? 9000 : kind === 'away' ? 7000 : kind === 'win' ? 4200 : kind === 'chatmsg' ? 4000 : 2800;
+  let tm = setTimeout(() => el.remove(), ms);
+  const hold = () => clearTimeout(tm), go = () => { clearTimeout(tm); tm = setTimeout(() => el.remove(), 4000); };
+  el.addEventListener('pointerenter', hold); el.addEventListener('focusin', hold); el.addEventListener('pointerleave', go); el.addEventListener('focusout', go);
 }
 const SHAPE = { b: '<circle cx="6" cy="6" r="5"/>', r: '<path d="M6 .5 11.5 6 6 11.5.5 6z"/>', y: '<path d="M6 1 11.5 11H.5z"/>', g: '<rect x="1" y="1" width="10" height="10" rx="1.5"/>' };
 const shapeSVG = (col) => (SHAPE[col] ? `<svg class="sh" viewBox="0 0 12 12" aria-hidden="true">${SHAPE[col]}</svg>` : '');
@@ -2315,7 +2332,7 @@ function render() {
   const st = G.settings || {};
   document.body.classList.toggle('practice', !!G.practice);
   if (G.practice) {
-    $('#gCode').textContent = 'Practice';
+    $('#gCode').textContent = 'Practice'; $('#gH1').textContent = 'Practice table';
     const n = G.players.length - 1;
     $('#gSub').textContent = `vs ${n} computer${n === 1 ? '' : 's'} · ${G.practice.level[0].toUpperCase() + G.practice.level.slice(1)}`;
     renderTable(); renderWatchers(); renderRequests();
@@ -2334,7 +2351,7 @@ function render() {
   // the power picker closes by itself once it can't be used (turn passed, round over)
   if (!$('#backSheet').hidden && $('#backSheetCard [data-pw]')) { const ps = powerState(); if (!ps || !ps.myTurn || !ps.usable.length) $('#backSheet').hidden = true; }
   const hn = nameOf(G.host);
-  $('#gCode').textContent = G.pn ? 'Play now table' : (hn.charAt(0).toUpperCase() + hn.slice(1)) + '’s table';
+  $('#gCode').textContent = G.pn ? 'Play now table' : (hn.charAt(0).toUpperCase() + hn.slice(1)) + '’s table'; $('#gH1').textContent = $('#gCode').textContent;
   $('#gSub').innerHTML = esc(G.status === 'lobby' ? (G.quick ? (G.quick.startAt ? 'Table ready' : 'Finding players') : G.pn ? 'Lobby' : 'Lobby · ' + (isHost() ? 'you’re the host' : 'hosted by ' + hn)) : G.status === 'over' ? 'Round ' + (G.round || 1) + ' is over' : 'Round ' + (G.round || 1) + ' · ' + (st.stack ? 'Stacking on' : 'No stacking') + (st.drawUntil ? ' · Draw until you can play' : '')) + (G.status === 'playing' ? ' <span class="info" aria-hidden="true">i</span>' : '');
   if (G.status === 'lobby') renderLobby(); else renderTable();
   if (!$('#menu').hidden) renderMenu();
@@ -4402,7 +4419,8 @@ function tableCardHTML(t) {
   return `<section class="frt"><div class="frt-top"><span class="stack-av" aria-hidden="true">${t.players.slice(0, 3).map((p) => avatarFor(p.key, p.name, { av: p.av })).join('')}</span><span class="t"><b>${title}</b><span>${who} · ${when}</span></span></div>
     <div class="frt-btns">${t.full ? '<span class="note">Table full</span>' : mid ? `<button class="btn" data-frwatch="${esc(t.code)}">Watch</button><button class="btn gold" data-frin="${esc(t.code)}">Count me in</button>` : `<button class="btn gold" data-frjoin="${esc(t.code)}" style="grid-column:1/-1">Join</button>`}</div></section>`;
 }
-const friendRow = (f, btn) => `<button type="button" class="frrow" data-frprof="${esc(f.key)}">${avatarFor(f.key, f.name, { av: f.av, online: f.status === 'offline' ? undefined : true })}<span class="t"><b>${esc(f.name)}</b><span class="${f.status === 'offline' ? '' : 'live'}">${f.status === 'online' ? 'Online' : f.status === 'playing' ? 'Playing' : sinceText(f.lastGame)}</span></span>${btn || ''}</button>`;
+// the row opens the profile; an action (Invite) is its own button beside it, so keyboards and screen readers reach both
+const friendRow = (f, btn) => `${btn ? '<div class="frrow-w">' : ''}<button type="button" class="frrow" data-frprof="${esc(f.key)}">${avatarFor(f.key, f.name, { av: f.av, online: f.status === 'offline' ? undefined : true })}<span class="t"><b>${esc(f.name)}</b><span class="${f.status === 'offline' ? '' : 'live'}">${f.status === 'online' ? 'Online' : f.status === 'playing' ? 'Playing' : sinceText(f.lastGame)}</span></span></button>${btn ? `${btn}</div>` : ''}`;
 // Home, under the Now card: a friend request as one slim line, who else is on as one line, and the people you just
 // played with (only those who aren't friends yet) as one card. Tables of friends playing are the Now card itself.
 async function paintFriendStrip() {
@@ -4441,7 +4459,7 @@ async function paintFriendsTab() {
   box.innerHTML = `<h1 class="fr-h1">Friends</h1>
     ${req ? `<section class="frsec"><p class="eyebrow">Requests</p>${req}</section>` : ''}
     ${tables.length ? `<section class="frsec"><p class="eyebrow">Playing now</p>${tables.map(tableCardHTML).join('')}</section>` : ''}
-    ${online.length ? `<section class="frsec"><p class="eyebrow">Online</p>${online.map((x) => friendRow(x, `<span class="btn sm gold" data-frinv="${esc(x.key)}">Invite</span>`)).join('')}</section>` : ''}
+    ${online.length ? `<section class="frsec"><p class="eyebrow">Online</p>${online.map((x) => friendRow(x, `<button type="button" class="btn sm gold" data-frinv="${esc(x.key)}" aria-label="Invite ${esc(x.name)} to your table">Invite</button>`)).join('')}</section>` : ''}
     ${off.length ? `<section class="frsec"><p class="eyebrow">Offline · ${off.length}</p>${off.map((x) => friendRow(x)).join('')}</section>` : ''}
     ${!f.friends.length && !req ? `<section class="frempty"><b>No friends yet</b><p>After you play with someone, add them from Home. Friends see when each other are playing and join in one tap.</p></section>` : ''}
     <button class="btn block" id="frShare">${HI.wa}Bring someone new: share your link</button>`;
