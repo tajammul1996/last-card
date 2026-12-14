@@ -986,6 +986,22 @@ io.on('connection', (socket) => {
     ack({ ok: false, needConfirm: true, to: a.pending, error: 'Confirm your email to play. We’ll send you a code.' });
     return false;
   };
+  // the email gate: a player without a confirmed email (a play-first name or an older PIN account) who has finished
+  // a game adds one before starting their next game (Play now, their own table, a new seat at someone's table).
+  // Never between rounds or back to their own seat, so a table never waits on one inbox. EMAIL_GATE=0 switches it off.
+  const needEmail = async (ack, entry) => {
+    const a = socket.data.account;
+    if (!a || process.env.EMAIL_GATE === '0' || !Accounts.emailOn() || isAdmin(socket) || isTester(socket)) return true;
+    const info = await Accounts.accountInfo(a.key).catch(() => null);
+    if (!info || info.protect === 'email') { if (info) a.protect = 'email'; return true; }
+    const games = await Accounts.playedCount(a.key).catch(() => 0);
+    if (games < 1) return true;
+    const kind = info.protect === 'pin' ? 'pin' : 'name';
+    socket.data.gate = { entry, kind, at: Date.now() };
+    track('email_gate_shown', { entry, kind, games });
+    ack({ ok: false, needEmail: true, kind, games, entry, error: 'Add your email to keep playing.' });
+    return false;
+  };
   const peek = (t) => {
     const host = t.players.get(t.s.host);
     return {
@@ -1025,7 +1041,7 @@ io.on('connection', (socket) => {
     noteTester(socket.data.account);
     await noteVisit({ attr, landing, recovery });
     if (socket.data.account) { Accounts.markActive(socket.data.account.key).catch(() => {}); Accounts.addDevice(token, socket.data.account.key).catch(() => {}); }
-    ack({ ok: true, build: BUILD, account: socket.data.account ? { name: socket.data.account.name, key: socket.data.account.key, slug: Accounts.slugOf(socket.data.account.key), protect: socket.data.account.protect || 'pin', pending: socket.data.account.pending || null, admin: isAdmin(socket), tester: isTester(socket) } : null, emailOn: Accounts.emailOn(), playFirst: playFirstOn(), sessionValid: !session || !!socket.data.account, last: lastFor(), analytics: Analytics.clientConfig(token) });
+    ack({ ok: true, build: BUILD, account: socket.data.account ? { name: socket.data.account.name, key: socket.data.account.key, slug: Accounts.slugOf(socket.data.account.key), protect: socket.data.account.protect || 'pin', pending: socket.data.account.pending || null, admin: isAdmin(socket), tester: isTester(socket) } : null, emailOn: Accounts.emailOn(), playFirst: playFirstOn(), emailGate: process.env.EMAIL_GATE !== '0' && Accounts.emailOn(), sessionValid: !session || !!socket.data.account, last: lastFor(), analytics: Analytics.clientConfig(token) });
   });
 
   on('login', async ({ name, pin, mode, known, ref }, ack) => {
@@ -1083,6 +1099,8 @@ io.on('connection', (socket) => {
     if (r.added) {
       const k = socket.data.account.key;
       socket.data.account.protect = 'email'; socket.data.account.pending = null; refreshPerks(k); track('email_added', {});
+      const g = socket.data.gate; socket.data.gate = null;
+      if (g) track('email_gate_passed', { entry: g.entry, kind: g.kind, seconds: Math.round((Date.now() - g.at) / 1000) });
       refDone.delete(k); creditFriends([k], true);
       return ack(r);
     }
@@ -1381,9 +1399,11 @@ io.on('connection', (socket) => {
     detach(socket); ack({ ok: true });
   });
 
-  on('create', ({ from, hadInvite }, ack) => {
+  on('create', async ({ from, hadInvite }, ack) => {
     if (!socket.data.token) return ack({ ok: false, error: 'Not ready yet. Try again.' });
     if (!needAccount(ack) || !needConfirmed(ack)) return;
+    const homeOpen = homes.get(socket.data.account.key), back = homeOpen && tables.get(homeOpen);
+    if (!(back && [...back.players.values()].some((p) => p.account === socket.data.account.key)) && !(await needEmail(ack, 'own_table'))) return;
     if (tables.size >= MAX_TABLES) return ack({ ok: false, error: 'The server is full right now. Try again later.' });
     const akey = socket.data.account.key;
     // you have one table: if it's still open, go back to it (sitting down again if you'd left)
@@ -1421,7 +1441,7 @@ io.on('connection', (socket) => {
     if (!t) return ack({ ok: false, error: `No table with code ${code}. It may have ended. Ask for a new link.` });
     const mine = findSeat(t);
     if (mine) { adoptSeat(t, mine); attach(socket, t, mine); track('table_joined', { via: 'rejoin', as: t.s.order.includes(mine.id) || t.s.status === 'lobby' ? 'player' : 'watcher', table_status: t.s.status }); return ack({ ok: true, code }); }
-    if (!needConfirmed(ack)) return;
+    if (!needConfirmed(ack) || !(await needEmail(ack, 'join'))) return;
     if (t.players.size >= MAX_PLAYERS) return ack({ ok: false, error: 'That table is full (10 players).' });
     const akey = socket.data.account.key;
     if (t.s.settings && t.s.settings.approve && !(t.allowed && t.allowed.has(akey))) {
@@ -1450,12 +1470,13 @@ io.on('connection', (socket) => {
   });
 
   // Play now: sit at a table that is still filling, or start one. Seats left empty after QUICK_WAIT_MS go to computer players.
-  on('playNow', (_, ack) => {
+  on('playNow', async (_, ack) => {
     if (!socket.data.token) return ack({ ok: false, error: 'Not ready yet. Try again.' });
     if (!needAccount(ack) || !needConfirmed(ack)) return;
     const akey = socket.data.account.key;
     const old = ctx();
     if (old && old.t.pn && old.s.status === 'lobby') return ack({ ok: true, code: old.t.code });
+    if (!(await needEmail(ack, 'play_now'))) return;
     if (old && old.s.status === 'lobby') removePlayer(old.t, old.me);
     let t = [...tables.values()].find((x) => x.pn && x.quick && !x.quick.startAt && x.s.status === 'lobby' && humans(x).length < QUICK_SEATS && !humans(x).some((p) => p.account === akey));
     const id = rid(6);

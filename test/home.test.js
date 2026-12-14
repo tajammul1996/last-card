@@ -5,7 +5,7 @@ const CHROME = [process.env.CHROME_PATH, '/usr/bin/google-chrome', '/usr/bin/chr
 let chromium = null; try { ({ chromium } = require('playwright-core')); } catch (e) {}
 if (!CHROME || !chromium) { console.log('home: skipped (needs Chrome and playwright-core)'); process.exit(0); }
 
-Object.assign(process.env, { PORT: '3987', EMAIL_TEST: '1', PLAY_FIRST: '0', ADMIN_NAMES: 'hm_admin', READY_DEAL_MS: '600000', RATE_LIMIT: '100000', QUICK_WAIT_MS: '600000' });
+Object.assign(process.env, { PORT: '3987', EMAIL_TEST: '1', PLAY_FIRST: '0', ADMIN_NAMES: 'hm_admin', READY_DEAL_MS: '600000', RATE_LIMIT: '100000', QUICK_WAIT_MS: '600000', EMAIL_GATE: '0' }); // the email gate has its own test; here PIN players need several games to set up Home's states
 delete process.env.REDIS_URL; delete process.env.STORE_URL; delete process.env.POSTHOG_KEY;
 const S = require('../server.js');
 const Accounts = require('../accounts.js');

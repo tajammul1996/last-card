@@ -323,7 +323,7 @@ async function emailStart({ purpose, key, who }) {
     acct = key && (await get(K.acct(key))); if (!acct) return { ok: false, error: 'Sign in first.' };
     email = cleanEmail(who); if (!email) return { ok: false, error: 'That doesn’t look like an email address.' };
     const owner = await get(emailKey(email));
-    if (owner && owner !== key) return { ok: false, error: 'That email is already on another username.' };
+    if (owner && owner !== key) { const oa = await get(K.acct(owner)); return { ok: false, emailTaken: true, owner: oa ? oa.name : null, error: oa ? `This email already belongs to @${oa.name}.` : 'That email is already on another username.' }; }
     acctKey = key;
   } else {
     const asEmail = cleanEmail(who);

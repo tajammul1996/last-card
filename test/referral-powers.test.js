@@ -4,7 +4,7 @@
 // The inviter still needs their own confirmed email to collect powers and card backs.
 // Regression for "bahubali": six play-first friends, three of them played, and he had no count, no powers
 // and no place on the Inviters list, because friends without an email never counted.
-Object.assign(process.env, { PORT: '3991', RATE_LIMIT: '100000', EMAIL_TEST: '1', QUICK_WAIT_MS: '300', QUICK_COUNT_MS: '200', BOT_SPEED: '0.02', READY_DEAL_MS: '300', POSTHOG_KEY: 'phc_test', ANALYTICS_MEMORY: '1', ADMIN_NAMES: 'rp_admin' });
+Object.assign(process.env, { PORT: '3991', RATE_LIMIT: '100000', EMAIL_TEST: '1', QUICK_WAIT_MS: '300', QUICK_COUNT_MS: '200', BOT_SPEED: '0.02', READY_DEAL_MS: '300', POSTHOG_KEY: 'phc_test', ANALYTICS_MEMORY: '1', ADMIN_NAMES: 'rp_admin', EMAIL_GATE: '0' }); // friends here play several games without an email; the gate has its own test
 delete process.env.REDIS_URL; delete process.env.STORE_URL; delete process.env.PLAY_FIRST;
 const S = require('../server.js');
 const Accounts = require('../accounts.js');
