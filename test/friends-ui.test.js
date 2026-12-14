@@ -58,7 +58,9 @@ let browser;
   await pg.goto(URL + '/'); await sleep(2500);
 
   // 1. Home: people you played with, real players only
-  await pg.waitForSelector('.frpw');
+  await pg.waitForSelector('.frpw #pwChoose');
+  assert(/Add (kabir and meera|meera and kabir)\?/.test(await pg.textContent('#pwT')), 'one card: Add kabir and meera?');
+  await pg.click('#pwChoose');
   const listed = await pg.$$eval('.frpw .frrow b', (els) => els.map((e) => e.textContent).sort());
   assert(listed.join() === 'kabir,meera', 'people you played with: ' + listed);
   assert(botNames.length >= 2, 'ayesha also played computer players (' + botNames + '), and none is listed'); // a computer player can share a real player's name, so compare by count
@@ -117,7 +119,7 @@ let browser;
 
   // 6. open a table from Home: the lobby lists who was pinged
   await pg.goto(URL + '/'); await sleep(2000);
-  await pg.click('#frOpen'); await pg.waitForSelector('.frpinged');
+  await pg.click('#rowFriends'); await pg.waitForSelector('.frpinged');
   const pinged = await pg.$$eval('.frpinged .frrow b', (els) => els.map((e) => e.textContent).sort());
   assert(pinged.join() === 'kabir,meera', 'pinged: ' + pinged);
   await shot(pg, '9-lobby-pinged');
