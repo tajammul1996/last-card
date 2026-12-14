@@ -50,6 +50,8 @@ async function init(url) {
 // ---- tiny storage layer so the same code runs with or without Redis ----
 // Display names never change, so keep them in memory: the leaderboard then needs no per-player reads.
 const names = new Map(); // account key -> display name
+const avs = new Map(); // account key -> chosen avatar (none: the page draws one from the name, like everyone's)
+const hiddenOnline = new Set(); // accounts that switched off "Show when I'm online"
 // a name made with "play first" (just a username, no email yet): it's on Ranks like everyone,
 // counts for whoever brought it after its first finished game, collects no rewards of its own until it has an email,
 // and is freed after a week without a game
@@ -57,6 +59,8 @@ const isGuest = (a) => !!(a && a.guest && !a.email && !a.hash && !a.tester);
 function noteName(k, v) {
   if (!v || !v.name || !k.startsWith('lc:acct:')) return;
   names.set(k.slice(8), v.name);
+  if (v.av) avs.set(k.slice(8), v.av); else avs.delete(k.slice(8));
+  if (v.hideOnline) hiddenOnline.add(k.slice(8)); else hiddenOnline.delete(k.slice(8));
 }
 async function get(k) {
   if (r) { const v = await r.get(k); const o = v ? JSON.parse(v) : null; noteName(k, o); return o; }
@@ -299,6 +303,7 @@ async function freeName(key, acct) {
   for (const g of [ALL, ...Object.keys(GAMES)]) for (const w of [null, ...[0, 1, 2, 3, 4, 5, 6].map((i) => 'w' + (wk - i))]) { await zrem(K.wins(g, w), key); await zrem(K.played(g, w), key); }
   await hdel(K.last, key); await zrem(K_BROUGHT, key); await zrem(JOINED, key);
   if (acct && acct.ref) await zrem(K_REFS(acct.ref), key);
+  await dropFriendsOf(key); // a freed name leaves everyone's friends; whoever takes it next starts with none
 }
 // a play-first name stays held while it's being used, even without finishing a game
 async function noteSeen(key) {
@@ -765,6 +770,117 @@ async function myFriends(key) {
     back: hasMail(a) && backsFor(n).includes(a.back) ? a.back : 'classic', backs: hasMail(a) ? backsFor(n) : ['classic'], list };
 }
 
+
+// ---------- friends: people who played together and both said yes ----------
+// lc:fr:<a> friends (score = since), lc:frin:<a> requests to a (score = sent), lc:frout:<a> requests a sent,
+// lc:blk:<a> who a blocked, lc:mute:<a> friends a won't take table pings from.
+// Only people who finished a round together can ask, and that list only ever holds signed-in people,
+// so a computer player can never be asked, listed or pinged.
+const K_FR = (k) => 'lc:fr:' + k, K_FRIN = (k) => 'lc:frin:' + k, K_FROUT = (k) => 'lc:frout:' + k, K_BLK = (k) => 'lc:blk:' + k, K_MUTE = (k) => 'lc:mute:' + k;
+const REQ_KEEP_MS = 14 * 864e5, FRIENDS_MAX = 200;
+const AVATARS = ['heart', 'diamond', 'spade', 'club', 'star', 'moon', 'bolt', 'crown', 'flame', 'leaf', 'sun', 'wave'];
+const avOf = (key) => avs.get(key) || null;
+const isFriend = async (a, b) => (await zscore(K_FR(a), b)) > 0;
+const blocked = async (a, b) => (await zscore(K_BLK(a), b)) > 0 || (await zscore(K_BLK(b), a)) > 0;
+const freshReqs = async (k) => [...(await zall(k, 200))].filter(([, at]) => Date.now() - at < REQ_KEEP_MS);
+async function makeFriends(a, b) {
+  const now = Date.now();
+  await zadd(K_FR(a), b, now); await zadd(K_FR(b), a, now);
+  await zrem(K_FRIN(a), b); await zrem(K_FRIN(b), a); await zrem(K_FROUT(a), b); await zrem(K_FROUT(b), a);
+}
+/** Ask someone you played with to be friends. Asking someone who already asked you makes you friends. */
+async function friendAsk(from, to) {
+  if (!from || !to || from === to) return { ok: false, error: 'That doesn’t work.' };
+  const [a, b] = await Promise.all([get(K.acct(from)), get(K.acct(to))]);
+  if (!a || !b) return { ok: false, error: 'We couldn’t find that player.' };
+  if (await isFriend(from, to)) return { ok: true, state: 'friends' };
+  if (await blocked(from, to)) return { ok: false, error: 'You can’t add this player.' };
+  if (!(await isMate(from, to))) return { ok: false, error: 'You can add people after you’ve played together.' };
+  if ((await zcard(K_FR(from))) >= FRIENDS_MAX) return { ok: false, error: `You have ${FRIENDS_MAX} friends, the most there can be.` };
+  if (Date.now() - (await zscore(K_FRIN(from), to)) < REQ_KEEP_MS) { await makeFriends(from, to); return { ok: true, state: 'friends', mutual: true }; }
+  await zadd(K_FROUT(from), to, Date.now()); await zadd(K_FRIN(to), from, Date.now());
+  return { ok: true, state: 'requested' };
+}
+/** Accept or quietly decline a request (declining tells nobody). */
+async function friendAnswer(me, from, accept) {
+  const at = await zscore(K_FRIN(me), from);
+  if (!at || Date.now() - at >= REQ_KEEP_MS) { await zrem(K_FRIN(me), from); return { ok: false, error: 'That request has ended.' }; }
+  if (!accept) { await zrem(K_FRIN(me), from); return { ok: true, state: 'none' }; }
+  if (await blocked(me, from)) return { ok: false, error: 'You can’t add this player.' };
+  await makeFriends(me, from);
+  return { ok: true, state: 'friends' };
+}
+async function unfriend(a, b) {
+  await zrem(K_FR(a), b); await zrem(K_FR(b), a); await zrem(K_MUTE(a), b); await zrem(K_MUTE(b), a);
+  await zrem(K_FRIN(a), b); await zrem(K_FRIN(b), a); await zrem(K_FROUT(a), b); await zrem(K_FROUT(b), a);
+  return { ok: true };
+}
+async function block(a, b, on = true) {
+  if (!on) { await zrem(K_BLK(a), b); return { ok: true }; }
+  if (!(await get(K.acct(b)))) return { ok: false, error: 'We couldn’t find that player.' };
+  await unfriend(a, b); await zadd(K_BLK(a), b, Date.now());
+  return { ok: true };
+}
+async function mute(a, b, on) { if (on) await zadd(K_MUTE(a), b, Date.now()); else await zrem(K_MUTE(a), b); return { ok: true }; }
+const mutedBy = async (receiver, sender) => (await zscore(K_MUTE(receiver), sender)) > 0;
+async function namesFor(keys) {
+  const missing = keys.filter((k) => !names.has(k));
+  if (missing.length && r) { const vals = await r.mGet(missing.map(K.acct)); vals.forEach((v, i) => { try { const a = v && JSON.parse(v); if (a && a.name) noteName(K.acct(missing[i]), a); } catch (e) {} }); }
+  else for (const k of missing) await get(K.acct(k));
+  return keys.filter((k) => names.has(k)).map((k) => ({ key: k, name: names.get(k), av: avOf(k) }));
+}
+/** Your friends, requests to you, requests you sent (still open), who you muted and blocked. */
+async function friendsList(key) {
+  const fr = await zall(K_FR(key), FRIENDS_MAX), inn = await freshReqs(K_FRIN(key)), out = await freshReqs(K_FROUT(key));
+  const muted = new Set((await zall(K_MUTE(key), FRIENDS_MAX)).keys()), blk = await zall(K_BLK(key), 200);
+  const last = r ? (fr.size ? await r.hmGet(K.last, [...fr.keys()]) : []).map((x) => Number(x) || 0) : await hgetall(K.last).then((h) => [...fr.keys()].map((k) => h[k] || 0));
+  const lastOf = new Map([...fr.keys()].map((k, i) => [k, last[i] || 0]));
+  const friends = (await namesFor([...fr.keys()])).map((x) => ({ ...x, since: fr.get(x.key), muted: muted.has(x.key), lastGame: lastOf.get(x.key) || 0 }));
+  const incoming = (await namesFor(inn.map(([k]) => k))).map((x) => ({ ...x, at: inn.find(([k]) => k === x.key)[1] }));
+  return { friends, incoming, outgoing: out.map(([k]) => k), blocked: await namesFor([...blk.keys()]) };
+}
+async function friendKeys(key) { return [...(await zall(K_FR(key), FRIENDS_MAX)).keys()]; }
+/** Where you and someone else stand: friends, requested (you asked), incoming (they asked), blocked, or none. */
+async function friendState(me, other) {
+  if (await isFriend(me, other)) return 'friends';
+  if ((await zscore(K_BLK(me), other)) > 0) return 'blocked';
+  if (Date.now() - (await zscore(K_FROUT(me), other)) < REQ_KEEP_MS) return 'requested';
+  if (Date.now() - (await zscore(K_FRIN(me), other)) < REQ_KEEP_MS) return 'incoming';
+  return 'none';
+}
+async function dropFriendsOf(key) {
+  for (const k of await friendKeys(key)) await zrem(K_FR(k), key);
+  for (const [k] of await zall(K_FROUT(key), 200)) await zrem(K_FRIN(k), key);
+  for (const [k] of await zall(K_FRIN(key), 200)) await zrem(K_FROUT(k), key);
+  for (const kk of [K_FR(key), K_FRIN(key), K_FROUT(key), K_BLK(key), K_MUTE(key)]) { if (r) await r.del(kk); else mem.z.delete(kk); }
+}
+/** A player's own settings: avatar, show when online, table pings from friends. */
+async function setProfile(key, { av, hideOnline, pingsOff } = {}) {
+  const a = await get(K.acct(key)); if (!a) return { ok: false, error: 'Sign in first.' };
+  if (av !== undefined) { if (av !== null && !AVATARS.includes(av)) return { ok: false, error: 'Pick one of the avatars.' }; if (av) a.av = av; else delete a.av; }
+  if (hideOnline !== undefined) { if (hideOnline) a.hideOnline = true; else delete a.hideOnline; }
+  if (pingsOff !== undefined) { if (pingsOff) a.pingsOff = true; else delete a.pingsOff; }
+  await set(K.acct(key), a);
+  return { ok: true, av: a.av || null, hideOnline: !!a.hideOnline, pingsOff: !!a.pingsOff };
+}
+async function prefsOf(key) { const a = await get(K.acct(key)); return a ? { av: a.av || null, hideOnline: !!a.hideOnline, pingsOff: !!a.pingsOff, since: a.created || 0, name: a.name } : null; }
+/** Someone's profile, as another player sees it. */
+async function profile(viewer, key) {
+  const a = await get(K.acct(key)); if (!a || a.tester) return null;
+  if (viewer && viewer !== key && (await zscore(K_BLK(key), viewer)) > 0) return null;
+  const [wins, played, n] = await Promise.all([zscore(K.wins(ALL), key), zscore(K.played(ALL), key), friendsOf(a, key)]);
+  const lv = hasMail(a) ? levelOf(n) : null;
+  const together = viewer && viewer !== key ? await zscore('lc:mates:' + viewer, key) : 0;
+  return { key, name: a.name, av: a.av || null, since: a.created || 0, wins: Math.round(wins), games: Math.round(Math.max(played, wins)), level: lv ? { id: lv.id, name: lv.name } : null,
+    lastTogether: together || 0, state: viewer && viewer !== key ? await friendState(viewer, key) : 'me', muted: viewer ? await mutedBy(viewer, key) : false };
+}
+/** A table ping from one friend to another: at most `max` a day for each pair. */
+async function pingAllowed(from, to, max = 3) {
+  const day = Math.floor(Date.now() / 864e5), k = `lc:tping:${from}:${to}:${day}`;
+  if (r) { const n = await r.incr(k); if (n === 1) await r.expire(k, 2 * 86400); return n <= max; }
+  const e = mem.kv.get(k); const n = (e ? e.v : 0) + 1; mem.kv.set(k, { v: n, exp: Date.now() + 2 * 864e5 }); return n <= max;
+}
+
 // ---------- form: each player's last 10 results (W/L), so Play now can match the computer players to them ----------
 const K_FORM = (key) => 'lc:form:' + key;
 async function formOf(key) { return String((await get(K_FORM(key))) || ''); }
@@ -851,4 +967,4 @@ async function close() { if (r) { try { await flushChat(); await r.quit(); } cat
 // tests: an account as older versions made it (PIN 1234), with any extra fields (pendingEmail, ref, …)
 async function _legacy(name, extra = {}) { const salt = 'testsalt'; await set(K.acct(keyOf(name)), { name, salt, hash: await hashPin('1234', salt), created: Date.now(), ...extra }); }
 
-module.exports = { liveAcct, GUEST_HOLD_MS, _legacy, emailStart, emailVerify, setPinOnce, accountInfo, emailOn: () => Mailer.enabled(), slugOf, findBySlug, nameOfKey, noteMates, mates, isMate, init, login, checkName, fromSession, logout, recordResult, leaderboard, keyOf, persistent, close, savePush, pushSubs, dropPush, meta, setMeta, logChat, chatLog, allowPinReset, setNewPin, fbCreate, fbGet, fbList, fbUpdate, fbTodo, FB_STATUS, bumpStat, markActive, stats, newPlayers, signupStart, addDevice, creditRef, stuckFriends, playedCount, setInvite, getInvite, perksOf, setBack, myFriends, inviters, formOf, noteForm, testers, makeTester, dropTester, LEVELS, GAMES };
+module.exports = { AVATARS, avOf, isHidden: (k) => hiddenOnline.has(k), namesFor, friendAsk, friendAnswer, unfriend, block, mute, mutedBy, friendsList, friendKeys, friendState, setProfile, prefsOf, profile, pingAllowed, isFriend, liveAcct, GUEST_HOLD_MS, _legacy, emailStart, emailVerify, setPinOnce, accountInfo, emailOn: () => Mailer.enabled(), slugOf, findBySlug, nameOfKey, noteMates, mates, isMate, init, login, checkName, fromSession, logout, recordResult, leaderboard, keyOf, persistent, close, savePush, pushSubs, dropPush, meta, setMeta, logChat, chatLog, allowPinReset, setNewPin, fbCreate, fbGet, fbList, fbUpdate, fbTodo, FB_STATUS, bumpStat, markActive, stats, newPlayers, signupStart, addDevice, creditRef, stuckFriends, playedCount, setInvite, getInvite, perksOf, setBack, myFriends, inviters, formOf, noteForm, testers, makeTester, dropTester, LEVELS, GAMES };

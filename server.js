@@ -256,12 +256,12 @@ function serialize(t) {
   return {
     code: t.code, created: t.created, lastActive: t.lastActive, rev: t.rev, names: t.names, chat: t.chat, s: t.s, home: t.home || null, homeName: t.homeName || null,
     quick: t.quick || null, botMode: !!t.botMode, pn: !!t.pn,
-    players: [...t.players.values()].map((p) => ({ id: p.id, token: p.token, account: p.account || null, name: p.name, joined: p.joined, bot: p.bot || null })),
+    players: [...t.players.values()].map((p) => ({ id: p.id, token: p.token, account: p.account || null, name: p.name, joined: p.joined, bot: p.bot || null, ...(p.watchOnly ? { watchOnly: true } : {}) })), pinged: t.pinged || null,
   };
 }
 function deserialize(d) {
   const t = { code: d.code, created: d.created, lastActive: d.lastActive || Date.now(), rev: d.rev || 0, names: d.names || {}, chat: d.chat || [], s: d.s, players: new Map(), home: d.home || null, homeName: d.homeName || null,
-    quick: d.quick || null, botMode: !!d.pn || (d.players || []).some((p) => p.bot), pn: !!d.pn };
+    quick: d.quick || null, botMode: !!d.pn || (d.players || []).some((p) => p.bot), pn: !!d.pn, pinged: d.pinged || null };
   // tables saved before the house rule: Play now tables fill, friends' tables don't (anyone already seated leaves after the round)
   if (t.pn && t.s && t.s.settings) t.s.settings.fill = true;
   for (const p of d.players || []) t.players.set(p.id, { ...p, sockets: new Set() });
@@ -336,7 +336,7 @@ function viewFor(t, pid) {
   const counts = {};
   for (const [u, h] of Object.entries(s.hands || {})) counts[u] = h.length;
   const players = [...t.players.values()].sort((a, b) => a.joined - b.joined)
-    .map((p) => ({ id: p.id, name: p.name, online: isOnline(p), signedIn: !!(p.account || p.bot), lvl: p.bot ? p.bot.lvl || null : p.account ? (perkOf(p.account) || {}).lvl || null : null, ...(pid === null && p.bot ? { bot: true } : {}) }));
+    .map((p) => ({ id: p.id, name: p.name, online: isOnline(p), signedIn: !!(p.account || p.bot), lvl: p.bot ? p.bot.lvl || null : p.account ? (perkOf(p.account) || {}).lvl || null : null, av: p.account ? Accounts.avOf(p.account) : null, ...(p.watchOnly ? { watchOnly: true } : {}), ...(pid === null && p.bot ? { bot: true } : {}) }));
   const hostP = t.players.get(s.host), hostPerk = hostP && hostP.account ? perkOf(hostP.account) : null;
   const gone = {};
   for (const [id, name] of Object.entries(t.names || {})) if (!t.players.has(id)) gone[id] = name;
@@ -542,7 +542,7 @@ function maybeAlert(t) {
 }
 
 function seatedOrder(t) {
-  const all = [...t.players.values()].sort((a, b) => a.joined - b.joined);
+  const all = [...t.players.values()].filter((p) => !p.watchOnly).sort((a, b) => a.joined - b.joined);
   if (!t.botMode) return all.map((p) => p.id).slice(0, MAX_PLAYERS);
   return all.filter((p) => !p.bot).concat(all.filter((p) => p.bot)).map((p) => p.id).slice(0, Math.max(QUICK_SEATS, humans(t).length));
 }
@@ -872,6 +872,50 @@ function creditFriends(keys, onlyIfPlayed) {
     if (refDone.has(k)) continue;
     creditOne(k, onlyIfPlayed).catch((e) => console.error('credit friend', e.message));
   }
+}
+
+// ---------- friends: where they are, and pinging them when you open a table ----------
+// A friend's place: playing (seated at a table, or watching one), online, or offline. "Show when I'm online"
+// switched off reads as offline. Practice is on the phone only, so it never shows.
+function presenceOf(key) {
+  if (Accounts.isHidden(key)) return { status: 'offline' };
+  for (const t of tables.values()) {
+    const p = [...t.players.values()].find((x) => x.account === key);
+    if (!p || !isOnline(p)) continue;
+    const host = t.players.get(t.s.host);
+    const people = [...t.players.values()].filter((x) => !x.watchOnly);
+    return { status: 'playing', table: { code: t.code, pn: !!t.pn, host: host ? host.name : null, hostKey: host && host.account ? host.account : null,
+      players: people.map((x) => ({ name: x.name, key: x.account || x.name.toLowerCase(), av: x.account ? Accounts.avOf(x.account) : null })),
+      status: t.s.status, round: t.s.round || 0, full: t.players.size >= (t.pn ? QUICK_SEATS : MAX_PLAYERS) } };
+  }
+  return { status: socketsOf(key).length ? 'online' : 'offline' };
+}
+// Opening your own table pings your friends once: an in-app note if they're online, a phone alert if they have
+// pings on; at most 3 a day from the same friend, never to friends who muted you or switched pings off.
+// Returns who was pinged and how, for the lobby (friends who can't get one get a WhatsApp button there).
+async function pingFriends(t, me) {
+  if (t.pinged) return t.pinged;
+  const keys = (await Accounts.friendKeys(me.key)).filter((k) => !TESTERS.has(k));
+  const people = await Accounts.namesFor(keys), out = [];
+  const slug = Accounts.slugOf(me.key);
+  let online = 0, push = 0, none = 0;
+  for (const f of people) {
+    if (await Accounts.mutedBy(f.key, me.key)) continue;
+    const prefs = await Accounts.prefsOf(f.key).catch(() => null);
+    const socks = socketsOf(f.key), subs = await Accounts.pushSubs(f.key).catch(() => []);
+    const canPush = !!(vapidPublic && subs.length && prefs && !prefs.pingsOff);
+    let how = 'none';
+    if ((socks.length || canPush) && (await Accounts.pingAllowed(me.key, f.key))) {
+      for (const sk of socks) sk.emit('friendTable', { code: t.code, key: me.key, name: me.name, av: Accounts.avOf(me.key), slug });
+      if (!socks.length && canPush) sendPush(f.key, { title: `${me.name} opened a table`, body: 'Tap to sit down. You’re friends on Last Card.', tag: 'lc-tp-' + slug, url: '/#' + t.code + '?src=fping' }).catch(() => {});
+      how = socks.length ? 'app' : 'push';
+    } else if (socks.length || canPush) how = 'limit';
+    if (how === 'app') online++; else if (how === 'push') push++; else none++;
+    out.push({ key: f.key, name: f.name, av: f.av, how });
+  }
+  t.pinged = out;
+  if (out.length) Analytics.capture(me.key, 'friends_pinged', { friends: out.length, online, push, none, app_version: BUILD });
+  return out;
 }
 // powers at the deal, from each player's level (rewards need an email, so lvl is only set when they have one)
 const POWERS_BY_LVL = { dealer: ['swap'], boss: ['swap', 'shield'], legend: ['swap', 'shield', 'wild'], fame: ['swap', 'shield', 'wild'] };
@@ -1341,6 +1385,73 @@ io.on('connection', (socket) => {
     const list = await Accounts.mates(socket.data.account.key, 12).catch(() => []);
     ack({ ok: true, list: list.map((m) => ({ key: m.key, name: m.name, last: m.last, online: socketsOf(m.key).length > 0 })) });
   });
+
+  // ---------- friends ----------
+  const myKey = () => socket.data.account && socket.data.account.key;
+  on('friends', async (_, ack) => {
+    if (!needAccount(ack)) return;
+    const f = await Accounts.friendsList(myKey());
+    const friends = f.friends.map((x) => ({ ...x, ...presenceOf(x.key) }));
+    track('friends_viewed', { friends: friends.length, online: friends.filter((x) => x.status !== 'offline').length, requests: f.incoming.length });
+    ack({ ok: true, friends, incoming: f.incoming, outgoing: f.outgoing, blocked: f.blocked });
+  });
+  // people you finished a round with lately (signed-in people only: computer players are never on this list)
+  on('playedWith', async ({ days } = {}, ack) => {
+    if (!needAccount(ack)) return;
+    const since = Date.now() - (Number(days) > 0 ? Math.min(Number(days), 14) : 2) * 864e5;
+    const rows = (await Accounts.mates(myKey(), 12).catch(() => [])).filter((m) => m.last >= since && !TESTERS.has(m.key));
+    const out = [];
+    for (const m of rows) { const st = await Accounts.friendState(myKey(), m.key); if (st !== 'blocked') out.push({ key: m.key, name: m.name, av: Accounts.avOf(m.key), last: m.last, state: st }); }
+    ack({ ok: true, list: out });
+  });
+  on('friendAsk', async ({ key }, ack) => {
+    if (!needAccount(ack) || typeof key !== 'string') return ack({ ok: false });
+    const me = socket.data.account, r = await Accounts.friendAsk(me.key, key);
+    if (!r.ok) return ack(r);
+    const card = { key: me.key, name: me.name, av: Accounts.avOf(me.key) };
+    if (r.state === 'requested') {
+      for (const sk of socketsOf(key)) sk.emit('friendRequest', card);
+      if (!socketsOf(key).length) sendPush(key, { title: `${me.name} wants to be friends`, body: 'Friends see when each other are playing and join in one tap.', tag: 'lc-fr-' + me.key, url: '/#friends' }).catch(() => {});
+    } else if (r.mutual) for (const sk of socketsOf(key)) sk.emit('friendAccepted', card);
+    track('friend_request_sent', { mutual: !!r.mutual });
+    ack(r);
+  });
+  on('friendAnswer', async ({ key, accept }, ack) => {
+    if (!needAccount(ack) || typeof key !== 'string') return ack({ ok: false });
+    const me = socket.data.account, r = await Accounts.friendAnswer(me.key, key, !!accept);
+    if (r.ok && accept) for (const sk of socketsOf(key)) sk.emit('friendAccepted', { key: me.key, name: me.name, av: Accounts.avOf(me.key) });
+    if (r.ok) track('friend_request_answered', { accepted: !!accept });
+    ack(r);
+  });
+  on('friendRemove', async ({ key }, ack) => { if (!needAccount(ack) || typeof key !== 'string') return ack({ ok: false }); track('friend_removed', {}); ack(await Accounts.unfriend(myKey(), key)); });
+  on('friendBlock', async ({ key, on: want }, ack) => { if (!needAccount(ack) || typeof key !== 'string' || key === myKey()) return ack({ ok: false }); track('player_blocked', { on: want !== false }); ack(await Accounts.block(myKey(), key, want !== false)); });
+  on('friendMute', async ({ key, on: want }, ack) => { if (!needAccount(ack) || typeof key !== 'string') return ack({ ok: false }); track('friend_muted', { on: !!want }); ack(await Accounts.mute(myKey(), key, !!want)); });
+  on('profile', async ({ key }, ack) => {
+    const k = typeof key === 'string' ? key.toLowerCase() : myKey();
+    const pr = k && await Accounts.profile(myKey(), k).catch(() => null);
+    if (!pr) return ack({ ok: false, error: 'We couldn’t find that player.' });
+    const pres = pr.state === 'friends' || pr.state === 'me' ? presenceOf(k) : {};
+    if (pr.state === 'me') Object.assign(pr, await Accounts.prefsOf(k), { friends: (await Accounts.friendKeys(k)).length });
+    track('profile_viewed', { own: pr.state === 'me', state: pr.state });
+    ack({ ok: true, profile: { ...pr, ...pres } });
+  });
+  on('setProfile', async ({ av, hideOnline, pingsOff, at }, ack) => {
+    if (!needAccount(ack)) return;
+    const r = await Accounts.setProfile(myKey(), { av, hideOnline, pingsOff });
+    if (r.ok && av !== undefined) { track('avatar_set', { avatar: r.av, at: at === 'signup' ? 'signup' : 'profile' }); for (const t of tables.values()) if ([...t.players.values()].some((p) => p.account === myKey())) broadcast(t); }
+    if (r.ok && hideOnline !== undefined) track('online_visibility_set', { shown: !hideOnline });
+    if (r.ok && pingsOff !== undefined) track('friend_pings_set', { on: !pingsOff });
+    ack(r);
+  });
+  // watching a friend's table: deal me in from the next round
+  on('countMeIn', (_, ack) => {
+    const c = ctx(); if (!c || !c.p.watchOnly) return ack({ ok: false });
+    delete c.p.watchOnly; broadcast(c.t);
+    io.to(c.t.code).emit('presence', { code: c.t.code, type: 'joining', id: c.me, name: c.p.name, status: c.s.status });
+    track('count_me_in', { table_status: c.s.status });
+    ack({ ok: true });
+  });
+  on('pingOpened', ({ from }, ack) => { track('friend_ping_opened', { from: ['push', 'app'].includes(from) ? from : 'app' }); ack({ ok: true }); });
   // ping one of them: a push alert plus an in-app note, sending them to your table
   on('ping', async ({ key }, ack) => {
     if (!needAccount(ack)) return;
@@ -1427,13 +1538,14 @@ io.on('connection', (socket) => {
     const p = { id, token: socket.data.token, account: akey, name: socket.data.account.name, joined: Date.now(), sockets: new Set() };
     t.players.set(id, p);
     attach(socket, t, p);
-    ack({ ok: true, code: t.code });
+    const pinged = await pingFriends(t, socket.data.account).catch((e) => { console.error('ping friends', e.message); return []; });
+    ack({ ok: true, code: t.code, pinged });
     track('table_created', { from: ['home', 'join_sheet', 'closed_page', 'start_confirm'].includes(from) ? from : 'home', had_pending_invite: !!hadInvite });
     alertAdmins('open', t, p.name).catch(() => {});
   });
 
-  on('join', async ({ code, via }, ack) => {
-    const joinVia = ['link', 'code', 'invite_card', 'rejoin'].includes(via) ? via : 'link';
+  on('join', async ({ code, via, watch }, ack) => {
+    const joinVia = ['link', 'code', 'invite_card', 'rejoin', 'friends', 'ping'].includes(via) ? via : 'link';
     if (!socket.data.token) return ack({ ok: false, error: 'Not ready yet. Try again.' });
     if (!needAccount(ack)) return;
     code = String(code || '').toUpperCase();
@@ -1460,10 +1572,10 @@ io.on('connection', (socket) => {
     // leaving a lobby elsewhere frees that seat; a seat in a running game is kept so you can go back
     const old = ctx(); if (old && old.t.code !== code && old.s.status === 'lobby') removePlayer(old.t, old.me);
     const id = rid(6);
-    const p = { id, token: socket.data.token, account: socket.data.account.key, name: socket.data.account.name, joined: Date.now(), sockets: new Set() };
+    const p = { id, token: socket.data.token, account: socket.data.account.key, name: socket.data.account.name, joined: Date.now(), sockets: new Set(), ...(watch ? { watchOnly: true } : {}) };
     t.players.set(id, p);
     attach(socket, t, p);
-    io.to(code).emit('presence', { code, type: 'joined', id, name: p.name, status: t.s.status });
+    io.to(code).emit('presence', { code, type: 'joined', id, name: p.name, status: t.s.status, watching: !!watch });
     track('table_joined', { via: joinVia, as: t.s.status === 'playing' ? 'watcher' : 'player', table_status: t.s.status, ...inviteProps(socket.data, code) });
     if (t.pn && t.quick && t.quick.hold && !t.quick.startAt && t.s.status === 'lobby') { if (t.heldSeat) t.heldSeat.came = true; setTimeout(() => quickFill(t), 1200); } // the friend made it: count down and deal
     ack({ ok: true, code });
