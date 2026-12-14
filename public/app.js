@@ -23,7 +23,7 @@ let token = load('lc-token');
 if (!/^[a-zA-Z0-9]{16,64}$/.test(token)) { token = Array.from(crypto.getRandomValues(new Uint8Array(16)), (b) => b.toString(16).padStart(2, '0')).join(''); store('lc-token', token); }
 let session = load('lc-session'), me = null, build = null, last = null, ready = false;
 // the signed-in player is kept on the phone too, so Home can be drawn before the server answers
-function saveMe() { store('lc-me', me && session ? JSON.stringify({ name: me.name, key: me.key, slug: me.slug, protect: me.protect, admin: !!me.admin }) : ''); }
+function saveMe() { store('lc-me', me && session ? JSON.stringify({ name: me.name, key: me.key, slug: me.slug, protect: me.protect, admin: !!me.admin, av: me.av || null }) : ''); }
 try { const c = session && JSON.parse(load('lc-me') || 'null'); if (c && c.name) me = c; } catch (e) {}
 
 /* ---------- view state ---------- */
@@ -81,11 +81,40 @@ function buzz() { try { navigator.vibrate && navigator.vibrate(60); } catch (e) 
 
 /* ---------- small renderers ---------- */
 function hue(s) { let h = 0; for (const ch of String(s)) h = (h * 31 + ch.charCodeAt(0)) >>> 0; return h % 360; }
+// avatars: one of 12 drawn for Last Card. Nobody who hasn't picked one (computer players included) looks any
+// different: they get one from their name. Chosen ones arrive with seats and lists and are remembered here.
+const AV_G = {
+  heart: '<path d="M12 20s-7-4.4-7-9.5A4 4 0 0 1 12 8a4 4 0 0 1 7 2.5C19 15.6 12 20 12 20z" fill="currentColor"/>',
+  diamond: '<path d="M12 3l7 9-7 9-7-9z" fill="currentColor"/>',
+  spade: '<path d="M12 3s-7 5.5-7 10a3.5 3.5 0 0 0 6 2.4L10 20h4l-1-4.6A3.5 3.5 0 0 0 19 13c0-4.5-7-10-7-10z" fill="currentColor"/>',
+  club: '<circle cx="12" cy="8" r="3.4" fill="currentColor"/><circle cx="7.8" cy="13.2" r="3.4" fill="currentColor"/><circle cx="16.2" cy="13.2" r="3.4" fill="currentColor"/><path d="M11 13h2l1.2 7h-4.4z" fill="currentColor"/>',
+  star: '<path d="M12 3l2.6 5.6 6.1.7-4.5 4.2 1.2 6L12 16.6 6.6 19.5l1.2-6L3.3 9.3l6.1-.7z" fill="currentColor"/>',
+  moon: '<path d="M20 14.5A8 8 0 1 1 9.5 4a6.5 6.5 0 0 0 10.5 10.5z" fill="currentColor"/>',
+  bolt: '<path d="M13 2L4 14h7l-1 8 9-12h-7z" fill="currentColor"/>',
+  crown: '<path d="M3 8l4.5 4L12 5l4.5 7L21 8l-2 11H5z" fill="currentColor"/>',
+  flame: '<path d="M12 3c2 4 6 6 6 11a6 6 0 0 1-12 0c0-3 2-4.5 3-7 1 2 2 2.5 3 2.5V3z" fill="currentColor"/>',
+  leaf: '<path d="M5 19C5 10 11 5 20 5c0 9-5 15-14 15z" fill="currentColor"/><path d="M6 19l8-8" stroke="rgba(0,0,0,.35)" stroke-width="2" stroke-linecap="round"/>',
+  sun: '<circle cx="12" cy="12" r="4.5" fill="currentColor"/><path d="M12 2v3M12 19v3M2 12h3M19 12h3M4.9 4.9l2.1 2.1M17 17l2.1 2.1M4.9 19.1L7 17M17 7l2.1-2.1" stroke="currentColor" stroke-width="2.2" stroke-linecap="round"/>',
+  wave: '<path d="M3 10c3 0 3-3 6-3s3 3 6 3 3-3 6-3M3 16c3 0 3-3 6-3s3 3 6 3 3-3 6-3" stroke="currentColor" stroke-width="2.6" fill="none" stroke-linecap="round"/>',
+};
+const AV_C = { heart: '#d9363b', diamond: '#2b6de0', spade: '#3a4a5c', club: '#1d8a52', star: '#b88a0e', moon: '#6d4fd6', bolt: '#d0601a', crown: '#a8741a', flame: '#c2185b', leaf: '#13897b', sun: '#c07f0d', wave: '#0e7fbf' };
+const AV_LIST = Object.keys(AV_G);
+const avMap = new Map(); // lower-case name -> chosen avatar
+// friends state (declared up here: Home paints before the friends code further down has run)
+let lastPinged = null, frData = null, frAt = 0;
+const FR_IC = {
+  bell: '<svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" aria-hidden="true"><path d="M6 8a6 6 0 0 1 12 0c0 7 3 9 3 9H3s3-2 3-9"/><path d="M10 21h4"/></svg>',
+  pen: '<svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M4 20h4L19 9l-4-4L4 16z"/></svg>',
+};
+
+function noteAv(key, av) { if (!key) return; key = String(key).toLowerCase(); if (av && AV_G[av]) avMap.set(key, av); else avMap.delete(key); }
+const avOfKey = (key, name) => avMap.get(String(key || name || '').toLowerCase()) || AV_LIST[hue(String(key || name || '?').toLowerCase()) % AV_LIST.length];
 function avatarFor(key, name, opts) {
   opts = opts || {};
   const dot = opts.online === undefined ? '' : `<i class="dot ${opts.online ? 'on' : ''}"></i>`;
   const bot = opts.bot ? '<i class="botb"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.6" stroke-linecap="round" stroke-linejoin="round"><rect x="4" y="8" width="16" height="12" rx="3"/><path d="M12 4v4"/></svg></i>' : '';
-  return `<span class="av ${opts.size || ''}" style="background:hsl(${hue(key || name)} 45% 38%)" aria-hidden="true">${esc(String(name || '?').trim().charAt(0).toUpperCase() || '?')}${dot}${bot}</span>`;
+  const g = opts.av && AV_G[opts.av] ? opts.av : avOfKey(key, name);
+  return `<span class="av ${opts.size || ''}" style="background:${AV_C[g]}" aria-hidden="true"><svg class="avg" viewBox="0 0 24 24">${AV_G[g]}</svg>${dot}${bot}</span>`;
 }
 function playerOf(u) { return G && G.players.find((p) => p.id === u); }
 function nameOf(u) { const p = playerOf(u); return p ? p.name : (G && G.gone && G.gone[u]) || 'Player'; }
@@ -272,7 +301,7 @@ async function withBusy(btn, verb, fn) {
 }
 
 /* ---------- screens + routing ---------- */
-const SHEETS = ['backSheet', 'signin', 'picker', 'menu', 'rules', 'howto', 'practice', 'iosInstall', 'leaveSheet', 'joinSheet', 'startSheet', 'inviteSheet', 'keepSheet', 'admThread'];
+const SHEETS = ['frSheet', 'backSheet', 'signin', 'picker', 'menu', 'rules', 'howto', 'practice', 'iosInstall', 'leaveSheet', 'joinSheet', 'startSheet', 'inviteSheet', 'keepSheet', 'admThread'];
 function closeSheets(except) { for (const id of SHEETS) if (id !== except) $('#' + id).hidden = true; $('#reactPop').hidden = true; }
 function show(v) {
   if (v === 'game') welcomeName = '';
@@ -301,6 +330,7 @@ function route() {
   else if (location.hash === '#admin' && me && me.admin) showAdmin();
   else if (location.hash === '#feedback' && me) showFeedback('home');
   else if (location.hash === '#you') showHome('you');
+  else if (location.hash === '#friends' && me) showHome('friends');
   else showHome();
 }
 window.addEventListener('hashchange', route);
@@ -618,7 +648,7 @@ async function sendSignInCode(who) {
   setTimeout(() => { const c = $('#siCode'); if (c) c.focus(); }, 30);
 }
 function finishSignIn(r) {
-  if (r.created) store('lc-signed-up', String(Date.now()));
+  if (r.created) { store('lc-signed-up', String(Date.now())); store('lc-av-ask', '1'); }
   me = { name: r.name, key: r.key, slug: r.slug, protect: r.protect, pending: r.pending || null, admin: !!r.admin, tester: !!r.tester }; myRefs = null; store('lc-ref', ''); session = r.session; store('lc-session', session); store('lc-nick', r.name); last = r.last || last; saveMe();
   rememberName(r.name); resetAuth(); dropSignup(); loadFb(); phWho();
   $('#signin').hidden = true;
@@ -629,6 +659,7 @@ function finishSignIn(r) {
   const then = afterSignIn; afterSignIn = null;
   if (then) then(); else rerender();
   if (!r.created) maybeAskOnOpen();
+  else if (!then) setTimeout(() => { if (view === 'home') openAvatarPicker('signup'); }, 500); // a new player picks their look (one heading into a game is asked on Home later)
 }
 $('#siBody').addEventListener('input', (e) => {
   if (e.target.id === 'siName') { authName = e.target.value; clearTimeout(checkTimer); checkTimer = setTimeout(liveCheck, 350); }
@@ -783,7 +814,7 @@ socket.on('connect', async () => {
   everConnected = true; heard(); connPaint();
   const r = await send('hello', { token, session, installed: isStandalone(), ...visitInfo() }, true);
   if (r.build) { if (!build) build = (window.LC_V && window.LC_V !== '__V__' ? window.LC_V : '') || r.build; noteServerBuild(r.build); } // an older saved copy of the app updates itself
-  if (r.ok) { const was = emailOn + ':' + playFirst; me = r.account || null; emailOn = !!r.emailOn; playFirst = !!r.playFirst; emailGate = !!r.emailGate; if (!r.sessionValid) { session = ''; store('lc-session', ''); } last = r.last || null; saveMe();
+  if (r.ok) { const was = emailOn + ':' + playFirst; me = r.account || null; if (me) noteAv(me.name, me.av); emailOn = !!r.emailOn; playFirst = !!r.playFirst; emailGate = !!r.emailGate; if (!r.sessionValid) { session = ''; store('lc-session', ''); } last = r.last || null; saveMe();
     // the sign-up sheet opened before the server said whether email is on: draw it again so its fields match
     if (was !== emailOn + ':' + playFirst && !me && !$('#signin').hidden && authStep === 'name') renderAuth(); }
   if (r.ok) { connReady = true; readyWaiters.splice(0).forEach((f) => f()); }
@@ -861,7 +892,7 @@ socket.on('connect_error', () => {
 });
 // the server sends a table's state just before it confirms a join, so keep the latest per table
 const latest = {}, latestChat = {};
-socket.on('state', (s) => { if (!s) return; latest[s.code] = s; if (s.code === curCode) onState(s); });
+socket.on('state', (s) => { if (!s) return; latest[s.code] = s; for (const p of s.players || []) if (p.signedIn) noteAv(p.name, p.av); if (s.code === curCode) onState(s); });
 // who came out on top when a table closes: only someone strictly ahead (a tie, or 0–0, names nobody;
 // standings list the host first on a tie only because they sat down first)
 function endHeadline(st, meName) {
@@ -1016,11 +1047,12 @@ $('#tabbar').addEventListener('click', (e) => {
   if (a.dataset.tab === 'rank') showBoard('home'); else showHome(a.dataset.tab);
 });
 function showHome(tab) {
-  homeTab = tab === 'you' ? 'you' : 'play';
-  show('home'); setHash(homeTab === 'you' ? 'you' : '');
+  homeTab = tab === 'you' ? 'you' : tab === 'friends' && me ? 'friends' : 'play';
+  show('home'); setHash(homeTab === 'play' ? '' : homeTab);
   paintTabs(homeTab);
-  $('#homePlay').hidden = homeTab !== 'play'; $('#homeYou').hidden = homeTab !== 'you';
+  $('#homePlay').hidden = homeTab !== 'play'; $('#homeYou').hidden = homeTab !== 'you'; $('#homeFriends').hidden = homeTab !== 'friends';
   if (homeTab === 'you') paintYou();
+  if (homeTab === 'friends') paintFriendsTab();
   const ab = $('#acctBtn');
   if (me) { ab.className = 'acct'; ab.innerHTML = `<span aria-hidden="true">${avatarFor(me.name.toLowerCase(), me.name)}</span>` + esc(me.name) + '<span class="sr">, your account</span>'; ab.removeAttribute('aria-label'); }
   else { ab.className = 'acct out'; ab.textContent = 'Sign in'; ab.removeAttribute('aria-label'); }
@@ -1064,6 +1096,8 @@ function showHome(tab) {
   paintInstall();
   if (!offline) loadHomeBoard();
   paintNow();
+  if (homeTab === 'play') paintFriendStrip();
+  if (me && homeTab === 'play' && load('lc-av-ask') === '1' && !$$('.sheet:not([hidden])').length) setTimeout(() => { if (view === 'home' && load('lc-av-ask') === '1') openAvatarPicker('signup'); }, 900);
 }
 $('#practiceRow').onclick = () => openPracticeSetup();
 $('#haPractice').onclick = () => openPracticeSetup();
@@ -1258,6 +1292,7 @@ $('#approveBtn').onclick = () => send('setting', { key: 'approve' });
 async function loadHomeBoard() {
   const r = await send('leaderboard', { game: 'all', period: 'all', limit: 5 }, true);
   if (!r.ok) return;
+  for (const x of r.rows || []) noteAv(x.name, x.av);
   const mine = r.mine, top = r.rows;
   const lead = top[0];
   $('#myRank').hidden = !mine && (!me || !top.length);
@@ -1340,13 +1375,16 @@ function paintYou() {
     const how = me.protect === 'email' ? 'Signs in with a code to your email' : me.protect === 'pin' ? 'Signs in with a PIN' : 'Not protected yet';
     const pushOk = pushSupported(), pushOn = pushOk && Notification.permission === 'granted' && load('lc-push') === 'on';
     const tog = (id, on, label) => `<button type="button" class="ytog" id="${id}" role="switch" aria-checked="${on}" aria-label="${label}"><i></i></button>`;
-    box.innerHTML = `<div class="you-head">${avatarFor(me.name.toLowerCase(), me.name, { size: 'lg' })}<div><h1>${esc(me.name)} <span id="yBadge"></span></h1><span id="yHow">${how}</span></div></div>
+    box.innerHTML = `<div class="you-head"><button type="button" class="you-avbtn" id="youAv" aria-label="Change your avatar">${avatarFor(me.name.toLowerCase(), me.name, { size: 'lg' })}<span class="pen">${FR_IC.pen}</span></button><div><h1>${esc(me.name)} <span id="yBadge"></span></h1><span id="yHow">${how}</span></div></div>
       <div class="ystats" id="yStats" aria-busy="true">${['Wins', 'Games', 'Win rate', 'Rank'].map((l) => `<div class="ystat"><b><span class="sk" style="width:34px;height:20px"></span></b><span>${l}</span></div>`).join('')}</div>
       ${needsKeep() ? `<div class="keep-card"><span class="t"><b>Keep @${esc(me.name)} yours</b><span>${emailOn ? 'Add your email to sign in on any phone.' : 'Pick a PIN to sign in on another phone.'}</span></span><button type="button" class="btn sm light" id="youEmail">${emailOn ? 'Add email' : 'Pick a PIN'}</button></div>` : ''}
+      <button type="button" class="yfr" id="youFriends"><span class="t"><b>Friends</b><span id="yFrN">See who’s playing</span></span><span class="muted" aria-hidden="true">›</span></button>
       <section class="frcard" id="yFriends" aria-labelledby="yfT" aria-busy="true"><div class="fr-head"><h2 id="yfT">Friends you brought</h2><span class="fr-n"><span class="sk" style="width:24px;height:26px"></span></span></div>${SK.rows(2, 44)}</section>
       <button type="button" class="yback" id="yBack"><span class="t"><b>Card back</b><span id="yBackName">Classic · shows on the deck at your tables</span></span><span id="yBackMini">${miniBack('classic', 28)}</span><span class="muted" aria-hidden="true">›</span></button>
       <div class="you-list yset">
         <div class="yrow"><b>Sounds</b>${tog('youSnd', Snd.on, 'Sounds')}</div>
+        <div class="yrow"><span class="yt"><b>Show when I’m online</b><span>Friends see you’re playing and can join</span></span>${tog('youShow', true, 'Show when I’m online')}</div>
+        <div class="yrow"><span class="yt"><b>Pings from friends</b><span>When a friend opens a table · at most 3 a day from each</span></span>${tog('youFrPing', true, 'Pings from friends')}</div>
         ${pushOk ? `<div class="yrow"><span class="yt"><b>Turn alerts</b><span>When it’s your turn and the app is closed</span></span>${tog('youPush', pushOn, 'Turn alerts')}</div>` : ''}
         ${yRow('youRules', 'book', 'How to play', '')}
         ${yRow('youFb', 'fb', 'Ideas &amp; problems', fbUnread ? `${fbUnread} new repl${fbUnread === 1 ? 'y' : 'ies'}` : '', fbUnread ? '<span class="ydot" aria-label="New"></span>' : '')}
@@ -1363,6 +1401,17 @@ function paintYou() {
   }
   if (me) paintFriends();
   const yb = $('#yBack'); if (yb) yb.onclick = () => openBacks();
+  if (me) {
+    const ya = $('#youAv'); if (ya) ya.onclick = () => openAvatarPicker('profile');
+    const yf = $('#youFriends'); if (yf) yf.onclick = () => showHome('friends');
+    send('profile', {}, true).then((r) => {
+      if (!r.ok || view !== 'home' || homeTab !== 'you') return;
+      const p = r.profile, sh = $('#youShow'), pg = $('#youFrPing'), n = $('#yFrN');
+      if (n) n.textContent = p.friends ? `${p.friends} friend${p.friends === 1 ? '' : 's'}` : 'Add people you played with';
+      if (sh) { sh.setAttribute('aria-checked', String(!p.hideOnline)); sh.onclick = async () => { const on = sh.getAttribute('aria-checked') !== 'true'; const x = await send('setProfile', { hideOnline: !on }, true); if (x.ok) sh.setAttribute('aria-checked', String(on)); }; }
+      if (pg) { pg.setAttribute('aria-checked', String(!p.pingsOff)); pg.onclick = async () => { const on = pg.getAttribute('aria-checked') !== 'true'; const x = await send('setProfile', { pingsOff: !on }, true); if (x.ok) pg.setAttribute('aria-checked', String(on)); }; }
+    });
+  }
   const sn = $('#youSnd'); if (sn) sn.onclick = () => { Snd.on = !Snd.on; store('lc-sound', Snd.on ? 'on' : 'off'); sn.setAttribute('aria-checked', String(Snd.on)); $('#soundBtn').setAttribute('aria-pressed', String(Snd.on)); if (Snd.on) Snd.play('turn'); };
   const pu = $('#youPush'); if (pu) pu.onclick = async () => {
     if (pu.getAttribute('aria-checked') === 'true') { store('lc-push', 'off'); try { const reg = await navigator.serviceWorker.ready; const sub = await reg.pushManager.getSubscription(); if (sub) await sub.unsubscribe(); } catch (e) {} }
@@ -1695,7 +1744,7 @@ async function createTable(from = 'home', btn) {
   closeSheets();
   const r = await withBusy(btn || (from === 'rematch' ? null : $('#createBtn')), 'Opening…', () => send('create', { from, hadInvite: !!invitePeek }, true));
   if (r.busy) return false;
-  if (r.ok) { clearInvite(); enterGame(r.code); return true; }
+  if (r.ok) { clearInvite(); if (r.pinged) { lastPinged = { code: r.code, list: r.pinged }; if (r.pinged.length) toast(`Pinged ${r.pinged.filter((x) => x.how === 'app' || x.how === 'push').length} of your friends`); } enterGame(r.code); return true; }
   if (r.needConfirm) { confirmFirst(() => createTable(from)); return false; }
   if (r.needEmail) { emailGateOpen(r, () => createTable(from)); return false; }
   $('#homeErr').textContent = r.error || 'Couldn’t open your table.';
@@ -1942,6 +1991,7 @@ async function showBoard(from) {
   $('#lbGames').innerHTML = Object.entries(games).map(([k, v]) => `<button data-g="${esc(k)}" aria-pressed="${k === r.game}">${esc(v)}</button>`).join('');
   const pct = (x) => (x.played ? Math.round((100 * x.wins) / x.played) : 0) + '%';
   const nm = (x) => (x.me ? 'You' : esc(x.name)) + (x.online && !x.me ? ONDOT : '');
+  for (const x of r.rows || []) noteAv(x.name, x.av);
   const top = r.rows.slice(0, 3);
   const order = top.length === 3 && !isWide() ? [1, 0, 2] : top.map((_, i) => i);
   $('#podium').innerHTML = order.map((i) => {
@@ -2330,7 +2380,7 @@ function renderLobby() {
   const qrBox = `<div class="is-qr lb-qr" id="lbQr" hidden><img alt="QR code for your link" src="/qr.svg?u=${encodeURIComponent(tagLink(link, 'qr'))}"><p class="note" style="margin:0">Friends in the room can point their camera here.</p></div>`;
   let top;
   if (host && alone) {
-    top = `<section class="card-box gold-box lb-send" aria-labelledby="invh">
+    top = `${pingedHTML(link)}<section class="card-box gold-box lb-send" aria-labelledby="invh">
         <h2 id="invh">Send your link</h2>
         <a class="btn lb-wa" id="lbWa" href="${waHref(shareText(nameOf(G.host), tagLink(link, 'whatsapp')))}" target="_blank" rel="noopener">${WA_IC}Send on WhatsApp</a>
         <div class="lb-row2"><button class="btn lb-o" id="copyBtn">${COPY_IC}<span>Copy ${esc(short)}</span></button><button class="btn lb-o" id="qrBtn" aria-label="QR code" aria-expanded="false">${QR_IC}</button></div>
@@ -2339,7 +2389,7 @@ function renderLobby() {
         <p class="note" style="margin:0">Or they type code ${codeB} in Join with code.</p>
       </section>${lonely ? `<section class="card-box lb-fill" aria-labelledby="fillT"><h2 id="fillT">Waiting for friends</h2><p>Your link is out. Want to start now? We’ll fill the empty seats with players online. Friends who arrive take a seat next round.</p><button class="btn gold block" id="fillBtn">Start with players online</button></section>` : ''}${table}`;
   } else if (host) {
-    top = `${table}<section class="card-box lb-more" aria-labelledby="invh">
+    top = `${table}${pingedHTML(link)}<section class="card-box lb-more" aria-labelledby="invh">
         <div class="lb-head"><h2 id="invh">Invite more</h2><span class="note">Code ${codeB} · or share link</span></div>
         <div class="lb-row3"><a class="btn lb-o" id="lbWa" href="${waHref(shareText(nameOf(G.host), tagLink(link, 'whatsapp')))}" target="_blank" rel="noopener">${WA_IC}WhatsApp</a><button class="btn lb-o" id="copyBtn">${COPY_IC}Copy link</button><button class="btn lb-o" id="qrBtn" aria-label="QR code" aria-expanded="false">${QR_IC}</button></div>
         ${qrBox}
@@ -2631,6 +2681,12 @@ function wireOver() {
 function watchers() { return G && G.status === 'playing' && !G.practice ? G.players.filter((p) => !G.order.includes(p.id)) : []; }
 function watchPanelHTML() {
   if (G.admin) return adminPanelHTML();
+  const mine = G.players.find((p) => p.id === G.me);
+  if (mine && mine.watchOnly) return `<section class="watch-panel" aria-label="You’re watching">
+    <div class="wtop"><span class="pill" role="status">Watching</span></div>
+    <p>You’re watching${G.host && nameOf(G.host) ? ' ' + esc(nameOf(G.host)) + '’s table' : ''}. Count me in, and you’re dealt in from the next round.</p>
+    <div class="row2"><button class="btn gold" id="wpIn">Count me in</button><button class="btn" id="wpLeave">Leave table</button></div>
+  </section>`;
   const others = watchers().filter((p) => p.id !== G.me).map((p) => p.name);
   return `<section class="watch-panel" aria-label="You’re watching">
     <div class="wtop"><span class="pill" role="status"><svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M2 12s3.6-7 10-7 10 7 10 7-3.6 7-10 7S2 12 2 12z"/><circle cx="12" cy="12" r="3"/></svg>Watching</span>${others.length ? `<span class="note">with ${esc(listNames(others.slice(0, 3)))}</span>` : ''}</div>
@@ -2641,6 +2697,7 @@ function watchPanelHTML() {
 function wireWatchPanel() {
   const c = $('#wpChat'); if (c) c.onclick = () => (isWide() ? $('#chatInp').focus() : openChat());
   const l = $('#wpLeave'); if (l) l.onclick = openLeave;
+  const wi = $('#wpIn'); if (wi) wi.onclick = async () => { const r = await send('countMeIn', {}, true); if (r.ok) toast('You’re in from the next round'); };
   const ab = $('#wpAdmBack'); if (ab) ab.onclick = () => showAdmin();
   const nx = $('#wpNext'); if (nx) nx.onclick = () => adminNext();
 }
@@ -4239,4 +4296,199 @@ if (hashCode()) {
   $('#acctBtn').className = 'acct out'; $('#acctBtn').textContent = 'Sign in';
 }
 document.documentElement.classList.add('booted');
+
+
+/* ---------- friends ----------
+   People who finished a round together can become friends (the other accepts). Friends see who's playing and
+   join or watch in one tap, and opening your table pings them. Computer players are never on any of these lists:
+   the server only ever records signed-in people as having played together. */
+async function loadFriends(force) {
+  if (!me) return null;
+  if (frData && !force && Date.now() - frAt < 15000) return frData;
+  const r = await send('friends', {}, true);
+  if (!r.ok) return frData;
+  frData = r; frAt = Date.now();
+  for (const x of [...r.friends, ...r.incoming]) noteAv(x.name, x.av);
+  for (const f of r.friends) for (const p of (f.table && f.table.players) || []) noteAv(p.name, p.av);
+  const dot = $('#frDot'); if (dot) dot.hidden = !r.incoming.length;
+  return r;
+}
+const sinceText = (t) => (!t ? 'Not played yet' : 'Played ' + daysAgoText(t));
+// friends playing, grouped by the table they're at (a table where you're already sitting isn't offered)
+function friendTables(list) {
+  const by = new Map();
+  for (const f of list.filter((x) => x.status === 'playing' && x.table)) { const t = by.get(f.table.code) || { ...f.table, friends: [] }; t.friends.push(f); by.set(f.table.code, t); }
+  return [...by.values()].filter((t) => t.code !== curCode);
+}
+function tableCardHTML(t) {
+  const title = t.pn ? `${esc(t.friends[0].name)} is in a Play now game` : `${esc(t.host || t.friends[0].name)}’s table`;
+  const who = t.players.slice(0, 4).map((p) => esc(p.name)).join(', ') + (t.players.length > 4 ? ` +${t.players.length - 4}` : '');
+  const when = t.status === 'playing' ? `round ${t.round || 1}` : t.status === 'over' ? 'between rounds' : 'about to start';
+  const mid = t.status === 'playing';
+  return `<section class="frt"><div class="frt-top"><span class="stack-av" aria-hidden="true">${t.players.slice(0, 3).map((p) => avatarFor(p.key, p.name, { av: p.av })).join('')}</span><span class="t"><b>${title}</b><span>${who} · ${when}</span></span></div>
+    <div class="frt-btns">${t.full ? '<span class="note">Table full</span>' : mid ? `<button class="btn" data-frwatch="${esc(t.code)}">Watch</button><button class="btn gold" data-frin="${esc(t.code)}">Count me in</button>` : `<button class="btn gold" data-frjoin="${esc(t.code)}" style="grid-column:1/-1">Join</button>`}</div></section>`;
+}
+const friendRow = (f, btn) => `<button type="button" class="frrow" data-frprof="${esc(f.key)}">${avatarFor(f.key, f.name, { av: f.av, online: f.status === 'offline' ? undefined : true })}<span class="t"><b>${esc(f.name)}</b><span class="${f.status === 'offline' ? '' : 'live'}">${f.status === 'online' ? 'Online' : f.status === 'playing' ? 'Playing' : sinceText(f.lastGame)}</span></span>${btn || ''}</button>`;
+// Home: friends who are playing, then online; or one button to open a table and ping them all
+async function paintFriendStrip() {
+  const box = $('#frStrip'); if (!box) return;
+  if (!me || offline || (last && !last.mine)) { box.innerHTML = ''; return; }
+  const f = await loadFriends(); if (!f || view !== 'home' || homeTab !== 'play') return;
+  const tables = friendTables(f.friends), online = f.friends.filter((x) => x.status === 'online');
+  let html = '';
+  if (f.incoming.length) html += `<button type="button" class="frreq" id="frReqHome"><span class="stack-av" aria-hidden="true">${f.incoming.slice(0, 2).map((x) => avatarFor(x.key, x.name, { av: x.av })).join('')}</span><span class="t"><b>${f.incoming.length === 1 ? esc(f.incoming[0].name) + ' wants to be friends' : f.incoming.length + ' friend requests'}</b><span>Tap to answer</span></span><span class="hchev" aria-hidden="true">›</span></button>`;
+  if (f.friends.length) {
+    const n = tables.reduce((a, t) => a + t.friends.length, 0) + online.length;
+    html += `<div class="frhead"><p class="eyebrow">Friends${n ? ' · ' + n + ' on now' : ''}</p><a href="#friends" class="lnk2" id="frAll">See all</a></div>`;
+    html += tables.slice(0, 2).map(tableCardHTML).join('');
+    html += online.slice(0, tables.length ? 1 : 2).map((x) => friendRow(x, `<span class="btn sm light" data-frinv="${esc(x.key)}">Invite</span>`)).join('');
+    if (!tables.length && !(last && last.mine)) html += `<button class="btn block frping" id="frOpen">${FR_IC.bell}Open a table and ping ${f.friends.length} friend${f.friends.length === 1 ? '' : 's'}</button>`;
+  }
+  box.innerHTML = html;
+  const pw = await send('playedWith', {}, true);
+  if (!pw.ok || view !== 'home' || homeTab !== 'play') return;
+  const fresh = pw.list.filter((x) => x.state !== 'friends' && x.last > Number(load('lc-pw-hide') || 0));
+  for (const x of pw.list) noteAv(x.name, x.av);
+  if (fresh.length) box.insertAdjacentHTML('afterbegin', `<section class="frpw" aria-labelledby="pwT"><div class="frhead"><b id="pwT">People you played with</b><button class="x" id="pwX" type="button" aria-label="Hide for now">✕</button></div>
+    <p class="note" style="margin:0">Add them to see when they’re playing and join in one tap.</p>
+    ${pw.list.filter((x) => x.last > Number(load('lc-pw-hide') || 0)).slice(0, 4).map((x) => `<div class="frrow">${avatarFor(x.key, x.name, { av: x.av })}<span class="t"><b>${esc(x.name)}</b><span>${esc(daysAgoText(x.last))}</span></span>${playedBtn(x)}</div>`).join('')}</section>`);
+}
+const playedBtn = (x) => x.state === 'friends' ? '<span class="chip-ok">Friends ✓</span>' : x.state === 'requested' ? '<span class="chip-wait">Requested</span>' : x.state === 'incoming' ? `<button class="btn sm gold" data-fracc="${esc(x.key)}">Accept</button>` : `<button class="btn sm gold" data-fradd="${esc(x.key)}">Add friend</button>`;
+// the Friends tab
+async function paintFriendsTab() {
+  const box = $('#homeFriends');
+  if (!frData) box.innerHTML = `<h1 class="fr-h1">Friends</h1>${SK.rows(4, 60)}`;
+  const f = await loadFriends(true); if (!f || view !== 'home' || homeTab !== 'friends') return;
+  const tables = friendTables(f.friends), online = f.friends.filter((x) => x.status === 'online'), off = f.friends.filter((x) => x.status === 'offline').sort((a, b) => b.lastGame - a.lastGame);
+  const req = f.incoming.map((x) => `<div class="frrow">${avatarFor(x.key, x.name, { av: x.av })}<span class="t"><b>${esc(x.name)}</b><span>Wants to be friends</span></span><button class="btn sm" data-frno="${esc(x.key)}">Not now</button><button class="btn sm gold" data-fracc="${esc(x.key)}">Accept</button></div>`).join('');
+  box.innerHTML = `<h1 class="fr-h1">Friends</h1>
+    ${req ? `<section class="frsec"><p class="eyebrow">Requests</p>${req}</section>` : ''}
+    ${tables.length ? `<section class="frsec"><p class="eyebrow">Playing now</p>${tables.map(tableCardHTML).join('')}</section>` : ''}
+    ${online.length ? `<section class="frsec"><p class="eyebrow">Online</p>${online.map((x) => friendRow(x, `<span class="btn sm gold" data-frinv="${esc(x.key)}">Invite</span>`)).join('')}</section>` : ''}
+    ${off.length ? `<section class="frsec"><p class="eyebrow">Offline · ${off.length}</p>${off.map((x) => friendRow(x)).join('')}</section>` : ''}
+    ${!f.friends.length && !req ? `<section class="frempty"><b>No friends yet</b><p>After you play with someone, add them from Home. Friends see when each other are playing and join in one tap.</p></section>` : ''}
+    <button class="btn block" id="frShare">${HI.wa}Bring someone new: share your link</button>`;
+}
+// someone's profile, or yours
+async function openProfile(key) {
+  const r = await send('profile', { key }, true);
+  if (!r.ok) { toast(r.error || 'Couldn’t open that profile.'); return; }
+  const p = r.profile; noteAv(p.name, p.av);
+  const card = $('#frSheetCard');
+  const stats = `<div class="kstats"><div><b>${p.wins}</b><span>Wins</span></div><div><b>${p.games}</b><span>Games</span></div><div><b>${p.level ? esc(p.level.name) : '–'}</b><span>Level</span></div></div>`;
+  const where = p.status === 'playing' ? 'Playing now' : p.status === 'online' ? 'Online' : '';
+  const actions = p.state === 'friends' ? `<button class="btn gold block" id="prInvite">Invite to my table</button>
+      <div class="row2"><span class="chip-ok" style="justify-content:center">Friends ✓</span><button class="btn" id="prMute">${p.muted ? 'Unmute pings' : 'Mute pings'}</button></div>
+      <div class="pr-quiet"><button class="linkbtn muted" id="prUnfriend">Unfriend</button><button class="linkbtn" id="prBlock" style="color:var(--bad)">Block</button></div>`
+    : p.state === 'incoming' ? `<button class="btn gold block" data-fracc="${esc(p.key)}">Accept friend request</button>`
+    : p.state === 'requested' ? '<span class="chip-wait" style="align-self:center">Requested</span>'
+    : p.state === 'blocked' ? '<button class="btn block" id="prUnblock">Unblock</button>'
+    : p.lastTogether ? `<button class="btn gold block" data-fradd="${esc(p.key)}">Add friend</button><div class="pr-quiet"><button class="linkbtn" id="prBlock" style="color:var(--bad)">Block</button></div>` : '';
+  card.innerHTML = `<span class="grab" aria-hidden="true"></span><button class="iconbtn sheet-close" data-close="frSheet" aria-label="Close"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" aria-hidden="true"><path d="M6 6l12 12M18 6L6 18"/></svg></button>
+    <div class="pr-head">${avatarFor(p.key, p.name, { av: p.av, size: 'lg' })}<h2 id="frSheetT">${esc(p.name)}</h2><p class="note" style="margin:0">${where ? `<span class="live">${where}</span> · ` : ''}Playing since ${esc(new Date(p.since || Date.now()).toLocaleDateString(undefined, { month: 'short', day: 'numeric' }))}</p></div>
+    ${stats}${p.lastTogether ? `<p class="note" style="text-align:center;margin:0">You last played together ${esc(daysAgoText(p.lastTogether))}.</p>` : ''}${actions}`;
+  $('#frSheet').hidden = false;
+  const on = (id, fn) => { const el = $('#' + id); if (el) el.onclick = fn; };
+  on('prInvite', async () => { const x = await send('ping', { key: p.key }, true); toast(x.ok ? `${p.name} has been pinged` : x.error || 'Couldn’t ping them.'); if (x.ok && !(last && last.mine)) createTable('friends'); });
+  on('prMute', async () => { await send('friendMute', { key: p.key, on: !p.muted }, true); frData = null; openProfile(p.key); });
+  on('prUnfriend', async () => { await send('friendRemove', { key: p.key }, true); frData = null; $('#frSheet').hidden = true; toast(`${p.name} is no longer a friend`); rerenderFriends(); });
+  on('prBlock', async () => { await send('friendBlock', { key: p.key }, true); frData = null; $('#frSheet').hidden = true; toast(`You blocked ${p.name}`); rerenderFriends(); });
+  on('prUnblock', async () => { await send('friendBlock', { key: p.key, on: false }, true); $('#frSheet').hidden = true; toast(`${p.name} is unblocked`); });
+}
+function rerenderFriends() { if (view !== 'home') return; if (homeTab === 'friends') paintFriendsTab(); else if (homeTab === 'play') paintFriendStrip(); else paintYou(); }
+// a request answered with Accept: you're friends; ask for pings while it matters
+function friendsNowSheet(x) {
+  const pushOn = pushSupported() && Notification.permission === 'granted' && load('lc-push') === 'on';
+  const card = $('#frSheetCard');
+  card.innerHTML = `<span class="grab" aria-hidden="true"></span>
+    <div class="pr-head"><span class="stack-av big" aria-hidden="true">${avatarFor(me.key, me.name, { size: 'md' })}${avatarFor(x.key, x.name, { av: x.av, size: 'md' })}</span><h2 id="frSheetT">You and ${esc(x.name)} are friends</h2></div>
+    ${!pushOn && pushSupported() ? `<section class="frcard"><b>Get a ping when a friend opens a table?</b><p class="note" style="margin:0">On your phone’s lock screen, even when Last Card is closed. At most 3 a day from each friend.</p><button class="btn gold block" id="frPushOn">Turn on pings</button></section><button class="linkbtn muted" data-close="frSheet" style="align-self:center;min-height:44px">Not now</button>`
+      : `<button class="btn gold block" data-close="frSheet">Done</button>`}`;
+  $('#frSheet').hidden = false;
+  const b = $('#frPushOn'); if (b) b.onclick = async () => { const ok = await enablePush(); track('friend_pings_asked', { on: !!ok }); $('#frSheet').hidden = true; toast(ok ? 'Pings are on' : Notification.permission === 'denied' ? 'Alerts are blocked in your browser settings for this site.' : 'Couldn’t turn on pings.'); };
+}
+async function answerRequest(key, accept) {
+  const r = await send('friendAnswer', { key, accept }, true);
+  if (!r.ok) { toast(r.error || 'That request has ended.'); frData = null; rerenderFriends(); return; }
+  const x = (frData && frData.incoming.find((y) => y.key === key)) || { key, name: key };
+  frData = null; rerenderFriends();
+  if (accept) friendsNowSheet(x);
+}
+function requestSheet(x) {
+  const card = $('#frSheetCard');
+  card.innerHTML = `<span class="grab" aria-hidden="true"></span>
+    <div class="pr-row">${avatarFor(x.key, x.name, { av: x.av, size: 'md' })}<div><h2 id="frSheetT" style="margin:0">${esc(x.name)} wants to be friends</h2><p class="note" style="margin:4px 0 0">You played together.</p></div></div>
+    <p class="note" style="margin:0">Friends see when each other are playing, join in one tap, and get a ping when one opens a table.</p>
+    <button class="btn gold block" id="rqYes">Accept</button><button class="btn block" id="rqNo">Not now</button>
+    <p class="note" style="text-align:center;margin:0">“Not now” is quiet: ${esc(x.name)} isn’t told.</p>`;
+  $('#frSheet').hidden = false;
+  $('#rqYes').onclick = () => { $('#frSheet').hidden = true; answerRequest(x.key, true); };
+  $('#rqNo').onclick = () => { $('#frSheet').hidden = true; answerRequest(x.key, false); };
+}
+// the avatar picker: at sign-up, and from your profile
+function openAvatarPicker(at) {
+  if (!me) return;
+  store('lc-av-ask', '');
+  let pick = avOfKey(me.key, me.name);
+  const card = $('#frSheetCard');
+  const paint = () => {
+    card.innerHTML = `<span class="grab" aria-hidden="true"></span><button class="iconbtn sheet-close" data-close="frSheet" aria-label="Close"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" aria-hidden="true"><path d="M6 6l12 12M18 6L6 18"/></svg></button>
+      <div><h2 id="frSheetT" style="margin:0 0 6px">${at === 'signup' ? 'Pick your look' : 'Change your avatar'}</h2><p class="note" style="margin:0">It shows on your seat, on Ranks and on your profile.${at === 'signup' ? ' Change it any time.' : ''}</p></div>
+      <div class="pr-head">${avatarFor(me.key, me.name, { av: pick, size: 'lg' })}</div>
+      <div class="avgrid" role="radiogroup" aria-label="Avatars">${AV_LIST.map((g) => `<button type="button" class="${g === pick ? 'sel' : ''}" role="radio" aria-checked="${g === pick}" aria-label="${g}" data-avpick="${g}">${avatarFor('', '', { av: g, size: 'md' })}</button>`).join('')}</div>
+      <button class="btn gold block" id="avSave">${at === 'signup' ? `Continue as @${esc(me.name)}` : 'Save'}</button>`;
+    card.querySelectorAll('[data-avpick]').forEach((b) => { b.onclick = () => { pick = b.dataset.avpick; paint(); }; });
+    $('#avSave').onclick = async () => {
+      const r = await send('setProfile', { av: pick, at }, true);
+      if (!r.ok) { toast(r.error || 'Couldn’t save that.'); return; }
+      me.av = r.av; noteAv(me.name, r.av); saveMe(); $('#frSheet').hidden = true;
+      if (view === 'home') showHome(homeTab); else if (G) render();
+    };
+  };
+  closeSheets(); paint(); $('#frSheet').hidden = false;
+}
+// the lobby: friends who were pinged when you opened your table
+function pingedHTML(link) {
+  if (!lastPinged || !G || lastPinged.code !== G.code || !lastPinged.list.length) return '';
+  const seated = new Set(G.players.map((p) => p.name.toLowerCase()));
+  const sent = lastPinged.list.filter((x) => x.how === 'app' || x.how === 'push').length;
+  return `<section class="card-box frpinged" aria-labelledby="pgT"><div class="frhead"><span class="pg-ic">${FR_IC.bell}</span><span class="t"><b id="pgT">Pinged ${sent} friend${sent === 1 ? '' : 's'}</b><span class="note">Once for this table</span></span></div>
+    ${lastPinged.list.map((x) => { const inT = seated.has(x.name.toLowerCase());
+      return `<div class="frrow">${avatarFor(x.key, x.name, { av: x.av })}<span class="t"><b>${esc(x.name)}</b><span class="${inT ? 'live' : ''}">${inT ? 'At the table' : x.how === 'app' ? 'Pinged in the app' : x.how === 'push' ? 'Pinged on their phone' : x.how === 'limit' ? 'Pinged enough today' : 'Can’t get pings'}</span></span>${inT ? '<span class="chip-ok">In ✓</span>' : x.how === 'none' || x.how === 'limit' ? `<a class="btn sm" href="${waHref(shareText(nameOf(G.host), tagLink(link, 'whatsapp')))}" target="_blank" rel="noopener">WhatsApp</a>` : ''}</div>`; }).join('')}</section>`;
+}
+// clicks anywhere in the friends UI
+document.addEventListener('click', async (e) => {
+  const t = (sel) => e.target.closest(sel);
+  let el;
+  if ((el = t('[data-fradd]'))) { e.preventDefault(); e.stopPropagation(); el.disabled = true; const r = await send('friendAsk', { key: el.dataset.fradd }, true); if (!r.ok) { toast(r.error || 'Couldn’t send that.'); el.disabled = false; return; } el.outerHTML = r.state === 'friends' ? '<span class="chip-ok">Friends ✓</span>' : '<span class="chip-wait">Requested</span>'; if (r.state === 'friends') frData = null; return; }
+  if ((el = t('[data-fracc]'))) { e.preventDefault(); e.stopPropagation(); $('#frSheet').hidden = true; answerRequest(el.dataset.fracc, true); return; }
+  if ((el = t('[data-frno]'))) { e.preventDefault(); e.stopPropagation(); answerRequest(el.dataset.frno, false); return; }
+  if ((el = t('[data-frwatch],[data-frin],[data-frjoin]'))) {
+    e.preventDefault(); e.stopPropagation();
+    const code = el.dataset.frwatch || el.dataset.frin || el.dataset.frjoin, watch = !!el.dataset.frwatch;
+    const r = await send('join', { code, via: 'friends', watch }, true);
+    if (r.ok) { if (el.dataset.frin) send('countMeIn', {}, true).catch(() => {}); enterGame(code); }
+    else if (r.needEmail) emailGateOpen(r, async () => { const x = await send('join', { code, via: 'friends', watch }, true); if (x.ok) enterGame(code); });
+    else if (r.waiting) toast(`Asked ${r.host} to let you in`);
+    else toast(r.error || 'Couldn’t join.');
+    return;
+  }
+  if ((el = t('[data-frinv]'))) { e.preventDefault(); e.stopPropagation(); const r = await send('ping', { key: el.dataset.frinv }, true); toast(r.ok ? 'Pinged' : r.error || 'Couldn’t ping.'); if (r.ok && !(last && last.mine)) createTable('friends'); return; }
+  if ((el = t('[data-frprof]'))) { e.preventDefault(); openProfile(el.dataset.frprof); return; }
+  if (t('#frOpen')) { createTable('friends'); return; }
+  if (t('#frReqHome')) { const f = await loadFriends(); if (f && f.incoming[0]) requestSheet(f.incoming[0]); return; }
+  if (t('#frShare')) { openInviteSheet('friends'); return; }
+  if (t('#pwX')) { store('lc-pw-hide', String(Date.now())); const x = $('.frpw'); if (x) x.remove(); return; }
+  if ((el = t('#frAll'))) { e.preventDefault(); showHome('friends'); }
+});
+socket.on('friendRequest', (x) => { if (!x) return; noteAv(x.name, x.av); frData = null; const d = $('#frDot'); if (d) d.hidden = false; Snd.play('chat'); toast('', 'admalert', `${esc(x.name)} wants to be friends.<button class="tbtn" id="frSee">See</button>`); setTimeout(() => { const b = $('#frSee'); if (b) b.onclick = () => requestSheet(x); }, 50); rerenderFriends(); });
+socket.on('friendAccepted', (x) => { if (!x) return; noteAv(x.name, x.av); frData = null; toast(`${x.name} accepted: you’re friends`, 'win'); rerenderFriends(); });
+socket.on('friendTable', (x) => {
+  if (!x || !x.code || x.code === curCode) return;
+  noteAv(x.name, x.av); Snd.play('chat'); buzz();
+  toast('', 'admalert', `${esc(x.name)} opened a table.<button class="tbtn" id="ftJoin">Join</button>`);
+  setTimeout(() => { const b = $('#ftJoin'); if (b) b.onclick = () => { send('pingOpened', { from: 'app' }); openTable(x.code, 'ping'); }; }, 50);
+  if (view === 'home') rerenderFriends();
+});
+if (/[?&]src=fping\b/.test(location.search)) { const once = () => { send('pingOpened', { from: 'push' }); if (socket.off) socket.off('connect', once); }; if (socket.connected) once(); else socket.on('connect', once); }
 })();

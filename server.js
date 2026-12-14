@@ -907,7 +907,7 @@ async function pingFriends(t, me) {
     let how = 'none';
     if ((socks.length || canPush) && (await Accounts.pingAllowed(me.key, f.key))) {
       for (const sk of socks) sk.emit('friendTable', { code: t.code, key: me.key, name: me.name, av: Accounts.avOf(me.key), slug });
-      if (!socks.length && canPush) sendPush(f.key, { title: `${me.name} opened a table`, body: 'Tap to sit down. You’re friends on Last Card.', tag: 'lc-tp-' + slug, url: '/#' + t.code + '?src=fping' }).catch(() => {});
+      if (!socks.length && canPush) sendPush(f.key, { title: `${me.name} opened a table`, body: 'Tap to sit down. You’re friends on Last Card.', tag: 'lc-tp-' + slug, url: '/?src=fping#' + t.code }).catch(() => {});
       how = socks.length ? 'app' : 'push';
     } else if (socks.length || canPush) how = 'limit';
     if (how === 'app') online++; else if (how === 'push') push++; else none++;
@@ -1085,7 +1085,7 @@ io.on('connection', (socket) => {
     noteTester(socket.data.account);
     await noteVisit({ attr, landing, recovery });
     if (socket.data.account) { Accounts.markActive(socket.data.account.key).catch(() => {}); Accounts.addDevice(token, socket.data.account.key).catch(() => {}); }
-    ack({ ok: true, build: BUILD, account: socket.data.account ? { name: socket.data.account.name, key: socket.data.account.key, slug: Accounts.slugOf(socket.data.account.key), protect: socket.data.account.protect || 'pin', pending: socket.data.account.pending || null, admin: isAdmin(socket), tester: isTester(socket) } : null, emailOn: Accounts.emailOn(), playFirst: playFirstOn(), emailGate: process.env.EMAIL_GATE !== '0' && Accounts.emailOn(), sessionValid: !session || !!socket.data.account, last: lastFor(), analytics: Analytics.clientConfig(token) });
+    ack({ ok: true, build: BUILD, account: socket.data.account ? { name: socket.data.account.name, key: socket.data.account.key, av: Accounts.avOf(socket.data.account.key), slug: Accounts.slugOf(socket.data.account.key), protect: socket.data.account.protect || 'pin', pending: socket.data.account.pending || null, admin: isAdmin(socket), tester: isTester(socket) } : null, emailOn: Accounts.emailOn(), playFirst: playFirstOn(), emailGate: process.env.EMAIL_GATE !== '0' && Accounts.emailOn(), sessionValid: !session || !!socket.data.account, last: lastFor(), analytics: Analytics.clientConfig(token) });
   });
 
   on('login', async ({ name, pin, mode, known, ref }, ack) => {
@@ -1764,7 +1764,7 @@ io.on('connection', (socket) => {
     // who has the app open right now (signed in, connected)
     const on = new Set();
     for (const sock of io.sockets.sockets.values()) if (sock.connected && sock.data.account) on.add(sock.data.account.key);
-    const pub = (x) => x && ({ rank: x.rank, name: x.name, wins: x.wins, played: x.played, last: x.last, me: x.key === mineKey, online: on.has(x.key) });
+    const pub = (x) => x && ({ rank: x.rank, name: x.name, av: Accounts.avOf(x.key), wins: x.wins, played: x.played, last: x.last, me: x.key === mineKey, online: on.has(x.key) });
     ack({ ok: true, game: g, period: per, games: Accounts.GAMES, persistent: Accounts.persistent(), rows: rows.map(pub), mine: pub(rows.mine), online: on.size });
   });
 

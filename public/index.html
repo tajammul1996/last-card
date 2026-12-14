@@ -1518,6 +1518,54 @@ html:not(.booted) #home,html:not(.booted) #tabbar{display:none}
 .pw-nudge{display:flex;flex-direction:column;gap:10px;padding:14px;border-radius:18px;background:rgba(182,156,255,.1);border:1px solid rgba(182,156,255,.45)}
 .pn-top{display:flex;align-items:center;gap:12px}.pn-top>span:last-child{display:flex;flex-direction:column;gap:2px}.pn-top b{font-size:0.9375rem}.pn-top span span{font-size:0.8125rem;color:var(--muted)}
 .pw-nudge .wa-btn{text-decoration:none;min-height:48px}
+
+/* ---------- friends and avatars ---------- */
+.av .avg{width:58%;height:58%;display:block;color:#fff}
+.av.lg .avg{width:56%;height:56%}
+.frstrip{display:flex;flex-direction:column;gap:10px}
+.frstrip:empty{display:none}
+.frhead{display:flex;align-items:center;justify-content:space-between;gap:10px}
+.frhead .eyebrow{margin:0}
+.lnk2{color:var(--gold);font-weight:800;font-size:14px;min-height:44px;display:inline-flex;align-items:center;text-decoration:none}
+.frt{display:flex;flex-direction:column;gap:10px;padding:14px;border-radius:18px;background:var(--panel);border:1px solid rgba(61,220,132,.35)}
+.frt-top{display:flex;align-items:center;gap:12px}
+.frt .t,.frrow .t,.frreq .t{display:flex;flex-direction:column;min-width:0;flex:1}
+.frt .t b,.frrow .t b,.frreq .t b{font-size:16px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.frt .t span,.frrow .t span,.frreq .t span{font-size:13px;color:var(--soft);white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.frrow .t span.live,.live{color:var(--online)}
+.frt-btns{display:grid;grid-template-columns:1fr 1fr;gap:10px}
+.frt-btns .btn{min-height:48px}
+.frrow{display:flex;align-items:center;gap:12px;min-height:60px;padding:8px 12px;border-radius:16px;background:rgba(245,239,227,.05);border:0;color:inherit;font:inherit;text-align:left;width:100%;cursor:pointer;box-sizing:border-box}
+.frrow .btn.sm{flex:none}
+.frreq{display:flex;align-items:center;gap:12px;min-height:60px;padding:10px 14px;border-radius:16px;background:rgba(255,201,74,.1);border:1px solid rgba(255,201,74,.45);color:inherit;font:inherit;text-align:left;width:100%;cursor:pointer}
+.frping{display:flex;align-items:center;justify-content:center;gap:10px;min-height:52px;border:2px solid rgba(255,201,74,.55);background:transparent;color:var(--gold)}
+.frpw{display:flex;flex-direction:column;gap:10px;padding:16px;border-radius:20px;background:var(--panel);border:1px solid var(--line)}
+.frpw .x{width:44px;height:44px;border-radius:12px;border:1px solid var(--line);background:transparent;color:var(--ink)}
+.chip-ok{display:inline-flex;align-items:center;min-height:36px;padding:0 12px;border-radius:999px;background:rgba(61,220,132,.12);color:var(--online);font-weight:800;font-size:13px;white-space:nowrap;flex:none}
+.chip-wait{display:inline-flex;align-items:center;min-height:36px;padding:0 12px;border-radius:999px;background:rgba(245,239,227,.08);color:var(--soft);font-weight:800;font-size:13px;white-space:nowrap;flex:none}
+.home-friends{display:flex;flex-direction:column;gap:14px;padding:8px 0 24px}
+.fr-h1{margin:6px 0 0;font-family:var(--display);font-size:32px}
+.frsec{display:flex;flex-direction:column;gap:10px}
+.frsec .eyebrow{margin:6px 0 0}
+.frempty{padding:20px;border-radius:20px;background:var(--panel);display:flex;flex-direction:column;gap:6px}
+.frempty p{margin:0;color:var(--soft);line-height:1.45}
+.pr-head{display:flex;flex-direction:column;align-items:center;gap:10px;text-align:center}
+.pr-head h2{margin:0;font-size:26px}
+.pr-row{display:flex;align-items:center;gap:14px}
+.pr-quiet{display:flex;justify-content:center;gap:28px}
+.pr-quiet .linkbtn{min-height:44px}
+.stack-av.big .av{margin-left:-14px}.stack-av.big .av:first-child{margin-left:0}
+.avgrid{display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:12px}
+.avgrid button{aspect-ratio:1;border-radius:20px;border:3px solid transparent;background:rgba(245,239,227,.05);display:grid;place-items:center;padding:0;cursor:pointer}
+.avgrid button.sel{border-color:var(--gold);background:rgba(255,201,74,.1)}
+.frpinged{display:flex;flex-direction:column;gap:10px}
+.frpinged .frhead{justify-content:flex-start}
+.frpinged .pg-ic{color:var(--online);display:inline-flex}
+.frpinged .t{display:flex;flex-direction:column}
+.yfr{display:flex;align-items:center;gap:12px;min-height:56px;padding:0 14px;border-radius:16px;background:rgba(245,239,227,.05);border:0;color:inherit;font:inherit;text-align:left;width:100%;cursor:pointer}
+.yfr .t{flex:1;display:flex;flex-direction:column}.yfr .t span{font-size:13px;color:var(--soft)}
+.you-avbtn{position:relative;border:0;background:transparent;padding:0;cursor:pointer;color:inherit}
+.you-avbtn .pen{position:absolute;right:-6px;bottom:-4px;width:36px;height:36px;border-radius:12px;background:var(--panel);border:1px solid var(--line);display:grid;place-items:center}
 </style>
 </head>
 <body>
@@ -1553,6 +1601,7 @@ html:not(.booted) #home,html:not(.booted) #tabbar{display:none}
         <div class="greet-wrap"><h1 class="greet" id="greet">Ready for a round?</h1><p class="greet-sub" id="greetSub" hidden></p></div>
         <!-- Home, state by state: one "Now" card (one gold button), short rows, slim lines. See the Home redesign canvas. -->
         <div id="nowBox"></div>
+        <div id="frStrip" class="frstrip"></div>
         <div id="homeRows" class="h-rows"></div>
         <!-- the older blocks stay for their logic (buttons the rows reuse), out of sight -->
         <div id="homeOld" hidden>
@@ -1603,6 +1652,7 @@ html:not(.booted) #home,html:not(.booted) #tabbar{display:none}
         </div>
       </div>
       <div class="home-you" id="homeYou" hidden></div>
+      <div class="home-friends" id="homeFriends" hidden></div>
       <aside class="home-side">
         <section class="card-box" aria-labelledby="lbh">
           <div class="sec-head"><h2 id="lbh">Leaderboard</h2><a class="linkbtn" href="#leaderboard">See all</a></div>
@@ -1621,6 +1671,7 @@ html:not(.booted) #home,html:not(.booted) #tabbar{display:none}
 
 <nav class="tabbar" id="tabbar" aria-label="Main" hidden>
   <a href="#" data-tab="play"><span class="ti"><svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="5" y="4" width="10" height="15" rx="2"/><path d="M9 8h10v12H9"/></svg></span>Play</a>
+  <a href="#friends" data-tab="friends"><span class="ti"><svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" aria-hidden="true"><circle cx="9" cy="8" r="3.5"/><path d="M3 20c0-3.5 2.7-6 6-6s6 2.5 6 6"/><circle cx="17" cy="9" r="2.8"/><path d="M16 14.2c2.8.2 5 2.4 5 5.8"/></svg></span>Friends<i class="tdot" id="frDot" hidden aria-label="Friend requests"></i></a>
   <a href="#leaderboard" data-tab="rank"><span class="ti"><svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M8 21V11M16 21V7M12 21V3M4 21h16"/></svg></span>Ranks</a>
   <a href="#you" data-tab="you"><span class="ti"><svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="12" cy="8" r="4"/><path d="M4 21a8 8 0 0 1 16 0"/></svg></span>You<i class="tdot" id="youDot" hidden aria-label="New"></i></a>
 </nav>
@@ -1802,6 +1853,9 @@ html:not(.booted) #home,html:not(.booted) #tabbar{display:none}
 </div>
 
 <!-- join a friend with a code -->
+<div class="sheet" id="frSheet" hidden>
+  <div class="sheet-card" role="dialog" aria-modal="true" aria-labelledby="frSheetT" id="frSheetCard"></div>
+</div>
 <div class="sheet" id="keepSheet" hidden>
   <div class="sheet-card" role="dialog" aria-modal="true" aria-labelledby="kpT" id="keepSheetCard"></div>
 </div>
