@@ -1408,8 +1408,10 @@ function paintYou() {
       if (!r.ok || view !== 'home' || homeTab !== 'you') return;
       const p = r.profile, sh = $('#youShow'), pg = $('#youFrPing'), n = $('#yFrN');
       if (n) n.textContent = p.friends ? `${p.friends} friend${p.friends === 1 ? '' : 's'}` : 'Add people you played with';
-      if (sh) { sh.setAttribute('aria-checked', String(!p.hideOnline)); sh.onclick = async () => { const on = sh.getAttribute('aria-checked') !== 'true'; const x = await send('setProfile', { hideOnline: !on }, true); if (x.ok) sh.setAttribute('aria-checked', String(on)); }; }
-      if (pg) { pg.setAttribute('aria-checked', String(!p.pingsOff)); pg.onclick = async () => { const on = pg.getAttribute('aria-checked') !== 'true'; const x = await send('setProfile', { pingsOff: !on }, true); if (x.ok) pg.setAttribute('aria-checked', String(on)); }; }
+      // switches flip at once and flip back (with a note) only if the server says no
+      const flip = (el, key) => { el.onclick = async () => { const on = el.getAttribute('aria-checked') !== 'true'; el.setAttribute('aria-checked', String(on)); const x = await send('setProfile', { [key]: !on }, true); if (!x.ok) { el.setAttribute('aria-checked', String(!on)); toast(x.error || 'Couldn’t save that. Try again.'); } }; };
+      if (sh) { sh.setAttribute('aria-checked', String(!p.hideOnline)); flip(sh, 'hideOnline'); }
+      if (pg) { pg.setAttribute('aria-checked', String(!p.pingsOff)); flip(pg, 'pingsOff'); }
     });
   }
   const sn = $('#youSnd'); if (sn) sn.onclick = () => { Snd.on = !Snd.on; store('lc-sound', Snd.on ? 'on' : 'off'); sn.setAttribute('aria-checked', String(Snd.on)); $('#soundBtn').setAttribute('aria-pressed', String(Snd.on)); if (Snd.on) Snd.play('turn'); };
@@ -4390,11 +4392,26 @@ async function openProfile(key) {
     ${stats}${p.lastTogether ? `<p class="note" style="text-align:center;margin:0">You last played together ${esc(daysAgoText(p.lastTogether))}.</p>` : ''}${actions}`;
   $('#frSheet').hidden = false;
   const on = (id, fn) => { const el = $('#' + id); if (el) el.onclick = fn; };
-  on('prInvite', async () => { const x = await send('ping', { key: p.key }, true); toast(x.ok ? `${p.name} has been pinged` : x.error || 'Couldn’t ping them.'); if (x.ok && !(last && last.mine)) createTable('friends'); });
-  on('prMute', async () => { await send('friendMute', { key: p.key, on: !p.muted }, true); frData = null; openProfile(p.key); });
-  on('prUnfriend', async () => { await send('friendRemove', { key: p.key }, true); frData = null; $('#frSheet').hidden = true; toast(`${p.name} is no longer a friend`); rerenderFriends(); });
-  on('prBlock', async () => { await send('friendBlock', { key: p.key }, true); frData = null; $('#frSheet').hidden = true; toast(`You blocked ${p.name}`); rerenderFriends(); });
-  on('prUnblock', async () => { await send('friendBlock', { key: p.key, on: false }, true); $('#frSheet').hidden = true; toast(`${p.name} is unblocked`); });
+  // every button here waits on the server: it shows it's working at once, and says what went wrong right here
+  const act = (id, verb, ev, data, done) => on(id, async () => {
+    const b = $('#' + id), x = await withBusy(b, verb, () => send(ev, data, true));
+    if (x.busy || x.net) return;
+    if (!x.ok) { frErr(b, x.error || 'That didn’t work. Try again.'); return; }
+    done(x);
+  });
+  act('prInvite', 'Pinging…', 'ping', { key: p.key }, () => { toast(`${p.name} has been pinged`); $('#frSheet').hidden = true; if (!(last && last.mine)) createTable('friends'); });
+  act('prMute', p.muted ? 'Unmuting…' : 'Muting…', 'friendMute', { key: p.key, on: !p.muted }, () => { frData = null; openProfile(p.key); });
+  act('prUnfriend', 'Removing…', 'friendRemove', { key: p.key }, () => { frData = null; $('#frSheet').hidden = true; toast(`${p.name} is no longer a friend`); rerenderFriends(); });
+  act('prBlock', 'Blocking…', 'friendBlock', { key: p.key }, () => { frData = null; $('#frSheet').hidden = true; toast(`You blocked ${p.name}`); rerenderFriends(); });
+  act('prUnblock', 'Unblocking…', 'friendBlock', { key: p.key, on: false }, () => { $('#frSheet').hidden = true; toast(`${p.name} is unblocked`); });
+}
+// a failed friends action says why next to the button that was tapped, not only in a toast
+function frErr(btn, msg) {
+  const box = btn && btn.isConnected && btn.closest('.frrow, .frt, .frpw, .sheet-card, .frsec');
+  if (!box) { toast(msg); return; }
+  box.querySelectorAll('.fr-err').forEach((x) => x.remove());
+  const p = document.createElement('p'); p.className = 'err fr-err'; p.setAttribute('role', 'alert'); p.textContent = msg;
+  (btn.closest('.frrow') || btn).insertAdjacentElement('afterend', p);
 }
 function rerenderFriends() { if (view !== 'home') return; if (homeTab === 'friends') paintFriendsTab(); else if (homeTab === 'play') paintFriendStrip(); else paintYou(); }
 // a request answered with Accept: you're friends; ask for pings while it matters
@@ -4406,12 +4423,14 @@ function friendsNowSheet(x) {
     ${!pushOn && pushSupported() ? `<section class="frcard"><b>Get a ping when a friend opens a table?</b><p class="note" style="margin:0">On your phone’s lock screen, even when Last Card is closed. At most 3 a day from each friend.</p><button class="btn gold block" id="frPushOn">Turn on pings</button></section><button class="linkbtn muted" data-close="frSheet" style="align-self:center;min-height:44px">Not now</button>`
       : `<button class="btn gold block" data-close="frSheet">Done</button>`}`;
   $('#frSheet').hidden = false;
-  const b = $('#frPushOn'); if (b) b.onclick = async () => { const ok = await enablePush(); track('friend_pings_asked', { on: !!ok }); $('#frSheet').hidden = true; toast(ok ? 'Pings are on' : Notification.permission === 'denied' ? 'Alerts are blocked in your browser settings for this site.' : 'Couldn’t turn on pings.'); };
+  const b = $('#frPushOn'); if (b) b.onclick = async () => { const ok = await withBusy(b, 'Turning on…', () => enablePush()); track('friend_pings_asked', { on: !!ok }); $('#frSheet').hidden = true; toast(ok ? 'Pings are on' : Notification.permission === 'denied' ? 'Alerts are blocked in your browser settings for this site.' : 'Couldn’t turn on pings.'); };
 }
-async function answerRequest(key, accept) {
+async function answerRequest(key, accept, btn) {
   $$(`[data-frsee="${key}"]`).forEach((b) => b.closest('.toast').remove());
-  const r = await send('friendAnswer', { key, accept }, true);
-  if (!r.ok) { toast(r.error || 'That request has ended.'); frData = null; rerenderFriends(); return; }
+  const r = await withBusy(btn, accept ? 'Accepting…' : 'Declining…', () => send('friendAnswer', { key, accept }, true));
+  if (r.busy) return;
+  if (!r.ok) { if (r.net) return; frErr(btn, r.error || 'That request has ended.'); frData = null; setTimeout(rerenderFriends, 1500); return; }
+  if (btn && btn.closest('.sheet-card')) $('#frSheet').hidden = true;
   const x = (frData && frData.incoming.find((y) => y.key === key)) || { key, name: key };
   frData = null; rerenderFriends();
   if (accept) friendsNowSheet(x);
@@ -4424,8 +4443,8 @@ function requestSheet(x) {
     <button class="btn gold block" id="rqYes">Accept</button><button class="btn block" id="rqNo">Not now</button>
     <p class="note" style="text-align:center;margin:0">“Not now” is quiet: ${esc(x.name)} isn’t told.</p>`;
   $('#frSheet').hidden = false;
-  $('#rqYes').onclick = () => { $('#frSheet').hidden = true; answerRequest(x.key, true); };
-  $('#rqNo').onclick = () => { $('#frSheet').hidden = true; answerRequest(x.key, false); };
+  $('#rqYes').onclick = () => answerRequest(x.key, true, $('#rqYes'));
+  $('#rqNo').onclick = () => answerRequest(x.key, false, $('#rqNo'));
 }
 // the avatar picker: at sign-up, and from your profile
 function openAvatarPicker(at) {
@@ -4441,8 +4460,9 @@ function openAvatarPicker(at) {
       <button class="btn gold block" id="avSave">${at === 'signup' ? `Continue as @${esc(me.name)}` : 'Save'}</button>`;
     card.querySelectorAll('[data-avpick]').forEach((b) => { b.onclick = () => { pick = b.dataset.avpick; paint(); }; });
     $('#avSave').onclick = async () => {
-      const r = await send('setProfile', { av: pick, at }, true);
-      if (!r.ok) { toast(r.error || 'Couldn’t save that.'); return; }
+      const r = await withBusy($('#avSave'), 'Saving…', () => send('setProfile', { av: pick, at }, true));
+      if (r.busy || r.net) return;
+      if (!r.ok) { frErr($('#avSave'), r.error || 'Couldn’t save that. Try again.'); return; }
       me.av = r.av; noteAv(me.name, r.av); saveMe(); $('#frSheet').hidden = true;
       if (view === 'home') showHome(homeTab); else if (G) render();
     };
@@ -4462,24 +4482,37 @@ function pingedHTML(link) {
 document.addEventListener('click', async (e) => {
   const t = (sel) => e.target.closest(sel);
   let el;
-  if ((el = t('[data-fradd]'))) { e.preventDefault(); e.stopPropagation(); el.disabled = true; const r = await send('friendAsk', { key: el.dataset.fradd }, true); if (!r.ok) { toast(r.error || 'Couldn’t send that.'); el.disabled = false; return; } el.outerHTML = r.state === 'friends' ? '<span class="chip-ok">Friends ✓</span>' : '<span class="chip-wait">Requested</span>'; if (r.state === 'friends') frData = null; return; }
-  if ((el = t('[data-fracc]'))) { e.preventDefault(); e.stopPropagation(); $('#frSheet').hidden = true; answerRequest(el.dataset.fracc, true); return; }
-  if ((el = t('[data-frno]'))) { e.preventDefault(); e.stopPropagation(); answerRequest(el.dataset.frno, false); return; }
+  if ((el = t('[data-fradd]'))) {
+    e.preventDefault(); e.stopPropagation();
+    const r = await withBusy(el, 'Sending…', () => send('friendAsk', { key: el.dataset.fradd }, true));
+    if (r.busy || r.net) return;
+    if (!r.ok) { frErr(el, r.error || 'Couldn’t send that. Try again.'); return; }
+    el.outerHTML = r.state === 'friends' ? '<span class="chip-ok">Friends ✓</span>' : '<span class="chip-wait">Requested</span>'; if (r.state === 'friends') frData = null; return;
+  }
+  if ((el = t('[data-fracc]'))) { e.preventDefault(); e.stopPropagation(); answerRequest(el.dataset.fracc, true, el); return; }
+  if ((el = t('[data-frno]'))) { e.preventDefault(); e.stopPropagation(); answerRequest(el.dataset.frno, false, el); return; }
   if ((el = t('[data-frwatch],[data-frin],[data-frjoin]'))) {
     e.preventDefault(); e.stopPropagation();
     const code = el.dataset.frwatch || el.dataset.frin || el.dataset.frjoin, watch = !!el.dataset.frwatch;
-    const r = await send('join', { code, via: 'friends', watch }, true);
+    const r = await withBusy(el, watch ? 'Opening…' : 'Joining…', () => send('join', { code, via: 'friends', watch }, true));
+    if (r.busy || r.net) return;
     if (r.ok) { if (el.dataset.frin) send('countMeIn', {}, true).catch(() => {}); enterGame(code); }
     else if (r.needEmail) emailGateOpen(r, async () => { const x = await send('join', { code, via: 'friends', watch }, true); if (x.ok) enterGame(code); });
     else if (r.waiting) toast(`Asked ${r.host} to let you in`);
-    else toast(r.error || 'Couldn’t join.');
+    else frErr(el, r.error || 'Couldn’t join. Try again.');
     return;
   }
-  if ((el = t('[data-frinv]'))) { e.preventDefault(); e.stopPropagation(); const r = await send('ping', { key: el.dataset.frinv }, true); toast(r.ok ? 'Pinged' : r.error || 'Couldn’t ping.'); if (r.ok && !(last && last.mine)) createTable('friends'); return; }
+  if ((el = t('[data-frinv]'))) {
+    e.preventDefault(); e.stopPropagation();
+    const r = await withBusy(el, 'Pinging…', () => send('ping', { key: el.dataset.frinv }, true));
+    if (r.busy || r.net) return;
+    if (!r.ok) { frErr(el, r.error || 'Couldn’t ping. Try again.'); return; }
+    el.outerHTML = '<span class="chip-ok">Pinged ✓</span>'; if (!(last && last.mine)) createTable('friends'); return;
+  }
   if ((el = t('[data-frprof]'))) { e.preventDefault(); openProfile(el.dataset.frprof); return; }
   if ((el = t('[data-frsee]'))) { const x = frAsks.get(el.dataset.frsee); el.closest('.toast').remove(); if (x) requestSheet(x); return; }
   if ((el = t('[data-ftjoin]'))) { el.closest('.toast').remove(); send('pingOpened', { from: 'app' }); openTable(el.dataset.ftjoin, 'ping'); return; }
-  if (t('#frOpen')) { createTable('friends'); return; }
+  if ((el = t('#frOpen'))) { createTable('friends', el); return; }
   if (t('#frReqHome')) { const f = await loadFriends(); if (f && f.incoming[0]) requestSheet(f.incoming[0]); return; }
   if (t('#frShare')) { openInviteSheet('friends'); return; }
   if (t('#pwX')) { store('lc-pw-hide', String(Date.now())); const x = $('.frpw'); if (x) x.remove(); return; }

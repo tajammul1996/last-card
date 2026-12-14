@@ -67,17 +67,22 @@ let browser;
   ok('Home lists the real people you played with, no computer players');
 
   // 2. Add friend → Requested; kabir accepts
-  await pg.click('.frpw [data-fradd="kabir"]'); await pg.waitForSelector('.frpw .chip-wait');
+  // the tap shows it's working straight away (no waiting on the server to look alive)
+  const busy = await pg.evaluate(() => { const b = document.querySelector('.frpw [data-fradd="kabir"]'); b.click(); return { busy: b.getAttribute('aria-busy'), text: b.textContent }; });
+  assert(busy.busy === 'true' && /Sending/.test(busy.text), 'Add friend shows Sending… at once: ' + JSON.stringify(busy));
+  await pg.waitForSelector('.frpw .chip-wait');
   assert((await ka.call('friendAnswer', { key: 'ayesha', accept: true })).ok, 'kabir accepts');
   await until(() => pg.evaluate(() => /kabir accepted/.test(document.body.textContent)), 3000, 'accepted toast');
-  ok('Add friend → Requested; the acceptance shows up');
+  ok('Add friend shows Sending… at once, then Requested; the acceptance shows up');
 
   // 3. meera asks; Friends tab shows the request; Accept → friends, with the ask to turn on pings
   await me.call('friendAsk', { key: 'ayesha' });
   await until(() => pg.evaluate(() => !document.querySelector('#frDot').hidden), 3000, 'request dot on the Friends tab');
   await pg.click('#tabbar a[data-tab="friends"]'); await pg.waitForSelector('#homeFriends [data-fracc="meera"]');
   await shot(pg, '2-friends-request');
-  await pg.click('#homeFriends [data-fracc="meera"]'); await pg.waitForSelector('#frSheet:not([hidden]) #frSheetT');
+  const acc = await pg.evaluate(() => { const b = document.querySelector('#homeFriends [data-fracc="meera"]'); b.click(); return b.getAttribute('aria-busy'); });
+  assert(acc === 'true', 'Accept shows it’s working at once');
+  await pg.waitForSelector('#frSheet:not([hidden]) #frSheetT');
   assert(/You and meera are friends/.test(await pg.textContent('#frSheetT')), 'friends now');
   await shot(pg, '3-friends-now');
   await pg.click('#frSheet [data-close="frSheet"]');
@@ -92,7 +97,8 @@ let browser;
   await pg.click('#tabbar a[data-tab="friends"]'); await sleep(300); await pg.click('#tabbar a[data-tab="friends"]');
   await pg.waitForSelector(`#homeFriends [data-frin="${kt.code}"]`);
   await shot(pg, '5-friends-tab');
-  await pg.click(`#homeFriends [data-frin="${kt.code}"]`);
+  const cin = await pg.evaluate((code) => { const b = document.querySelector(`#homeFriends [data-frin="${code}"]`); b.click(); return b.getAttribute('aria-busy'); }, kt.code);
+  assert(cin === 'true', 'Count me in shows it’s working at once');
   await until(() => pg.evaluate(() => location.hash.length === 5), 4000, 'at kabir’s table');
   await until(() => { const p = [...S.tables.get(kt.code).players.values()].find((x) => x.account === 'ayesha'); return p && !p.watchOnly; }, 3000, 'counted in');
   await sleep(600); await shot(pg, '6-counted-in');
