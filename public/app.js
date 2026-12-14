@@ -101,7 +101,7 @@ const AV_C = { heart: '#d9363b', diamond: '#2b6de0', spade: '#3a4a5c', club: '#1
 const AV_LIST = Object.keys(AV_G);
 const avMap = new Map(); // lower-case name -> chosen avatar
 // friends state (declared up here: Home paints before the friends code further down has run)
-let lastPinged = null, frData = null, frAt = 0;
+let lastPinged = null, frData = null, frAt = 0, stripSeq = 0, tabSeq = 0;
 const FR_IC = {
   bell: '<svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" aria-hidden="true"><path d="M6 8a6 6 0 0 1 12 0c0 7 3 9 3 9H3s3-2 3-9"/><path d="M10 21h4"/></svg>',
   pen: '<svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M4 20h4L19 9l-4-4L4 16z"/></svg>',
@@ -4333,7 +4333,8 @@ const friendRow = (f, btn) => `<button type="button" class="frrow" data-frprof="
 async function paintFriendStrip() {
   const box = $('#frStrip'); if (!box) return;
   if (!me || offline || (last && !last.mine)) { box.innerHTML = ''; return; }
-  const f = await loadFriends(); if (!f || view !== 'home' || homeTab !== 'play') return;
+  const seq = ++stripSeq; // Home can paint twice in a row: only the latest one draws
+  const f = await loadFriends(); if (!f || view !== 'home' || homeTab !== 'play' || seq !== stripSeq) return;
   const tables = friendTables(f.friends), online = f.friends.filter((x) => x.status === 'online');
   let html = '';
   if (f.incoming.length) html += `<button type="button" class="frreq" id="frReqHome"><span class="stack-av" aria-hidden="true">${f.incoming.slice(0, 2).map((x) => avatarFor(x.key, x.name, { av: x.av })).join('')}</span><span class="t"><b>${f.incoming.length === 1 ? esc(f.incoming[0].name) + ' wants to be friends' : f.incoming.length + ' friend requests'}</b><span>Tap to answer</span></span><span class="hchev" aria-hidden="true">›</span></button>`;
@@ -4346,7 +4347,7 @@ async function paintFriendStrip() {
   }
   box.innerHTML = html;
   const pw = await send('playedWith', {}, true);
-  if (!pw.ok || view !== 'home' || homeTab !== 'play') return;
+  if (!pw.ok || view !== 'home' || homeTab !== 'play' || seq !== stripSeq) return;
   const fresh = pw.list.filter((x) => x.state !== 'friends' && x.last > Number(load('lc-pw-hide') || 0));
   for (const x of pw.list) noteAv(x.name, x.av);
   if (fresh.length) box.insertAdjacentHTML('afterbegin', `<section class="frpw" aria-labelledby="pwT"><div class="frhead"><b id="pwT">People you played with</b><button class="x" id="pwX" type="button" aria-label="Hide for now">✕</button></div>
@@ -4356,9 +4357,9 @@ async function paintFriendStrip() {
 const playedBtn = (x) => x.state === 'friends' ? '<span class="chip-ok">Friends ✓</span>' : x.state === 'requested' ? '<span class="chip-wait">Requested</span>' : x.state === 'incoming' ? `<button class="btn sm gold" data-fracc="${esc(x.key)}">Accept</button>` : `<button class="btn sm gold" data-fradd="${esc(x.key)}">Add friend</button>`;
 // the Friends tab
 async function paintFriendsTab() {
-  const box = $('#homeFriends');
+  const box = $('#homeFriends'), seq = ++tabSeq;
   if (!frData) box.innerHTML = `<h1 class="fr-h1">Friends</h1>${SK.rows(4, 60)}`;
-  const f = await loadFriends(true); if (!f || view !== 'home' || homeTab !== 'friends') return;
+  const f = await loadFriends(true); if (!f || view !== 'home' || homeTab !== 'friends' || seq !== tabSeq) return;
   const tables = friendTables(f.friends), online = f.friends.filter((x) => x.status === 'online'), off = f.friends.filter((x) => x.status === 'offline').sort((a, b) => b.lastGame - a.lastGame);
   const req = f.incoming.map((x) => `<div class="frrow">${avatarFor(x.key, x.name, { av: x.av })}<span class="t"><b>${esc(x.name)}</b><span>Wants to be friends</span></span><button class="btn sm" data-frno="${esc(x.key)}">Not now</button><button class="btn sm gold" data-fracc="${esc(x.key)}">Accept</button></div>`).join('');
   box.innerHTML = `<h1 class="fr-h1">Friends</h1>
@@ -4408,6 +4409,7 @@ function friendsNowSheet(x) {
   const b = $('#frPushOn'); if (b) b.onclick = async () => { const ok = await enablePush(); track('friend_pings_asked', { on: !!ok }); $('#frSheet').hidden = true; toast(ok ? 'Pings are on' : Notification.permission === 'denied' ? 'Alerts are blocked in your browser settings for this site.' : 'Couldn’t turn on pings.'); };
 }
 async function answerRequest(key, accept) {
+  $$(`[data-frsee="${key}"]`).forEach((b) => b.closest('.toast').remove());
   const r = await send('friendAnswer', { key, accept }, true);
   if (!r.ok) { toast(r.error || 'That request has ended.'); frData = null; rerenderFriends(); return; }
   const x = (frData && frData.incoming.find((y) => y.key === key)) || { key, name: key };
@@ -4475,19 +4477,21 @@ document.addEventListener('click', async (e) => {
   }
   if ((el = t('[data-frinv]'))) { e.preventDefault(); e.stopPropagation(); const r = await send('ping', { key: el.dataset.frinv }, true); toast(r.ok ? 'Pinged' : r.error || 'Couldn’t ping.'); if (r.ok && !(last && last.mine)) createTable('friends'); return; }
   if ((el = t('[data-frprof]'))) { e.preventDefault(); openProfile(el.dataset.frprof); return; }
+  if ((el = t('[data-frsee]'))) { const x = frAsks.get(el.dataset.frsee); el.closest('.toast').remove(); if (x) requestSheet(x); return; }
+  if ((el = t('[data-ftjoin]'))) { el.closest('.toast').remove(); send('pingOpened', { from: 'app' }); openTable(el.dataset.ftjoin, 'ping'); return; }
   if (t('#frOpen')) { createTable('friends'); return; }
   if (t('#frReqHome')) { const f = await loadFriends(); if (f && f.incoming[0]) requestSheet(f.incoming[0]); return; }
   if (t('#frShare')) { openInviteSheet('friends'); return; }
   if (t('#pwX')) { store('lc-pw-hide', String(Date.now())); const x = $('.frpw'); if (x) x.remove(); return; }
   if ((el = t('#frAll'))) { e.preventDefault(); showHome('friends'); }
 });
-socket.on('friendRequest', (x) => { if (!x) return; noteAv(x.name, x.av); frData = null; const d = $('#frDot'); if (d) d.hidden = false; Snd.play('chat'); toast('', 'admalert', `${esc(x.name)} wants to be friends.<button class="tbtn" id="frSee">See</button>`); setTimeout(() => { const b = $('#frSee'); if (b) b.onclick = () => requestSheet(x); }, 50); rerenderFriends(); });
+const frAsks = new Map(); // requests that arrived while the app was open, for their toast's See button
+socket.on('friendRequest', (x) => { if (!x) return; noteAv(x.name, x.av); frData = null; frAsks.set(x.key, x); const d = $('#frDot'); if (d) d.hidden = false; Snd.play('chat'); toast('', 'admalert', `${esc(x.name)} wants to be friends.<button class="tbtn" data-frsee="${esc(x.key)}">See</button>`); rerenderFriends(); });
 socket.on('friendAccepted', (x) => { if (!x) return; noteAv(x.name, x.av); frData = null; toast(`${x.name} accepted: you’re friends`, 'win'); rerenderFriends(); });
 socket.on('friendTable', (x) => {
   if (!x || !x.code || x.code === curCode) return;
   noteAv(x.name, x.av); Snd.play('chat'); buzz();
-  toast('', 'admalert', `${esc(x.name)} opened a table.<button class="tbtn" id="ftJoin">Join</button>`);
-  setTimeout(() => { const b = $('#ftJoin'); if (b) b.onclick = () => { send('pingOpened', { from: 'app' }); openTable(x.code, 'ping'); }; }, 50);
+  toast('', 'admalert', `${esc(x.name)} opened a table.<button class="tbtn" data-ftjoin="${esc(x.code)}">Join</button>`);
   if (view === 'home') rerenderFriends();
 });
 if (/[?&]src=fping\b/.test(location.search)) { const once = () => { send('pingOpened', { from: 'push' }); if (socket.off) socket.off('connect', once); }; if (socket.connected) once(); else socket.on('connect', once); }
