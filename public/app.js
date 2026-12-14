@@ -66,7 +66,7 @@ const Snd = {
     } catch (e) {}
   },
 };
-document.addEventListener('pointerdown', () => Snd.unlock(), { passive: true });
+document.addEventListener('pointerdown', () => { if (Snd.on) Snd.unlock(); }, { passive: true }); // making the audio context costs ~50 ms on a slow phone: only when sound is on
 function confetti(n) {
   if (matchMedia('(prefers-reduced-motion: reduce)').matches) return;
   const cols = ['var(--red)', 'var(--yellow)', 'var(--green)', 'var(--blue)', 'var(--gold)'];
@@ -814,7 +814,7 @@ socket.on('connect', async () => {
   everConnected = true; heard(); connPaint();
   const r = await send('hello', { token, session, installed: isStandalone(), ...visitInfo() }, true);
   if (r.build) { if (!build) build = (window.LC_V && window.LC_V !== '__V__' ? window.LC_V : '') || r.build; noteServerBuild(r.build); } // an older saved copy of the app updates itself
-  if (r.ok) { const was = emailOn + ':' + playFirst; me = r.account || null; if (me) noteAv(me.name, me.av); emailOn = !!r.emailOn; playFirst = !!r.playFirst; emailGate = !!r.emailGate; if (!r.sessionValid) { session = ''; store('lc-session', ''); } last = r.last || null; saveMe();
+  if (r.ok) { const was = emailOn + ':' + playFirst; me = r.account || null; if (me) noteAv(me.name, me.av); emailOn = !!r.emailOn; playFirst = !!r.playFirst; emailGate = !!r.emailGate; if (!r.sessionValid) { session = ''; store('lc-session', ''); } last = r.last || null; saveMe(); store('lc-last-c', me ? JSON.stringify({ at: Date.now(), key: me.key, last }) : '');
     // the sign-up sheet opened before the server said whether email is on: draw it again so its fields match
     if (was !== emailOn + ':' + playFirst && !me && !$('#signin').hidden && authStep === 'name') renderAuth(); }
   if (r.ok) { connReady = true; readyWaiters.splice(0).forEach((f) => f()); }
@@ -1134,7 +1134,7 @@ function paintNow() {
   if (view !== 'home' || homeTab !== 'play') return;
   const k = homeKind(); nowKind = k;
   const box = $('#nowBox'), rows = $('#homeRows'), played = myStats ? myStats.played : null;
-  if (me && !myStats) loadMyStats().then(() => { if (view === 'home') paintNow(); });
+  if (me && (!myStats || !myStats.at)) loadMyStats().then(() => { if (view === 'home') paintNow(); });
   const gw = $('#greet').parentElement;
   gw.hidden = !(k === 'play' && me);
   if (me) { $('#greet').textContent = welcomeName === me.name ? `Welcome, ${me.name}` : `Hi ${me.name}`; $('#greetSub').textContent = welcomeName === me.name ? `@${me.name} is yours.` : ''; $('#greetSub').hidden = welcomeName !== me.name; }
@@ -2531,6 +2531,7 @@ async function loadMyStats() {
   const r = await send('leaderboard', { game: 'all', period: 'all', limit: 1 }, true);
   const m = (r.ok && r.mine) || {};
   myStats = { wins: m.wins || 0, played: m.played || 0, rank: m.rank || null, at: Date.now() };
+  if (r.ok && me) store('lc-stats-c', JSON.stringify({ key: me.key, wins: myStats.wins, played: myStats.played, rank: myStats.rank }));
   return myStats;
 }
 function confirmInfo() { let c = null; try { c = JSON.parse(load('lc-confirm') || 'null'); } catch (e) {} return c && Date.now() - c.at < 9 * 60000 ? c : null; }
@@ -3117,7 +3118,8 @@ function orbit(c) {
    They start from the server's new state: the board underneath is already drawn as it really is, and these
    play on top. A tap anywhere jumps to the end; nothing waits for them. Less motion: short fades. */
 let dealFx = false, fxRun = [], fxTimers = [], fxEnd = [];
-const DEAL_MS_C = 2050; // same as the server's DEAL_MS: practice waits for the deal too
+const DEAL_MS_C = 2050, DEAL_MS_NEXT_C = 800; // same as the server's DEAL_MS / DEAL_MS_NEXT: practice waits for the deal too
+const dealWait = (s) => (s.round > 1 ? DEAL_MS_NEXT_C : DEAL_MS_C);
 const topKey = () => G ? `${G.round}:${G.pile}:${G.top}` : '';
 function fxAt(html, r) {
   const el = document.createElement('div'); el.className = 'fxa'; el.innerHTML = html || '';
@@ -3156,9 +3158,11 @@ function playDeal() {
   fxDone(() => { dealFx = false; });
   const dr = (deck.querySelector('.card:last-child') || deck).getBoundingClientRect(), bw = Math.round(dr.width), box = { left: dr.left, top: dr.top, width: dr.width, height: dr.height };
   const back = () => backHTML(bw, '', G.deckBack);
+  // round 2 on: no shuffle and a quicker deal (the server waits DEAL_MS_NEXT, not DEAL_MS)
+  const quick = (G.round || 1) > 1, T = (ms) => quick ? Math.round(60 + (ms - 850) * 0.45) : ms;
   // 1 · shuffle: two halves split and riffle back together
-  fxLater(300, () => Snd.play('shuffle'));
-  for (let i = 0; i < 8; i++) {
+  if (!quick) fxLater(300, () => Snd.play('shuffle'));
+  for (let i = 0; i < (quick ? 0 : 8); i++) {
     const left = i % 2 === 0, k = i >> 1, el = fxAt(back(), box), dx = left ? -48 : 48, r = left ? -8 : 8;
     const back0 = (200 + k * 70 + (left ? 0 : 35)) / 500;
     fxAnim(el, [{ transform: `translateY(${-k * 2}px)` }, { transform: `translate(${dx}px,${6 - k * 2}px) rotate(${r}deg)`, offset: 0.26 }, { transform: `translate(${dx}px,${6 - k * 2}px) rotate(${r}deg)`, offset: back0 }, { transform: `translateY(${-k * 3}px)`, offset: Math.min(1, back0 + 0.2) }, { transform: `translateY(${-k * 3}px)` }], { duration: 550, delay: 300 });
@@ -3166,11 +3170,11 @@ function playDeal() {
   // 2 · deal: face down, one at a time, round the table in play order
   const n = G.order.length, gap = 800 / (7 * n), mine = G.order.includes(G.me);
   for (let lap = 0; lap < 7; lap++) for (let j = 0; j < n; j++) {
-    const u = G.order[(G.turn + j) % n], t = 850 + (lap * n + j) * gap;
+    const u = G.order[(G.turn + j) % n], t = T(850 + (lap * n + j) * gap);
     // each card is made when it sets off, so no single frame has to build them all
     if (u === G.me && mine) {
       const c = cards[lap]; if (!c) continue;
-      const flipAt = 1700 + lap * 30;
+      const flipAt = T(1700 + lap * 30);
       fxLater(t, () => {
         const tr = c.getBoundingClientRect(), k = tr.width / bw, to = shrinkTo(box, tr, k);
         const el = fxAt(back(), box); const end = `translate(${to.left - box.left}px,${to.top - box.top}px) scale(${k})`;
@@ -3190,17 +3194,17 @@ function playDeal() {
   }
   // 3 · the first card turns up onto the pile
   if (pile) {
-    fxLater(1750, () => {
+    fxLater(T(1750), () => {
       const pr = pile.getBoundingClientRect(), k = pr.width / bw, to = shrinkTo(box, pr, k), el = fxAt(back(), box);
       el.dataset.t = `translate(${to.left - box.left}px,${to.top - box.top}px) scale(${k})`;
       fxAnim(el, [{ transform: 'none' }, { transform: el.dataset.t }], { duration: 150, remove: false });
       fxLater(150, () => flipAway(el, 0));
     });
-    turnUp(pile, 2010);
+    turnUp(pile, T(2010));
   }
-  fxLater(2800, fxSweep);
+  fxLater(T(2800), fxSweep);
   // 4 · who goes first
-  fxLater(2050, () => {
+  fxLater(T(2050), () => {
     dealFx = false;
     const a = avEl(G.order[G.turn]); if (!a) return;
     const ring = fxAt('<i class="fx-ring gold"></i>', a.getBoundingClientRect());
@@ -4178,9 +4182,14 @@ function startPractice() {
   practice = { s, bots, level: prOpts.level, coach: !!prOpts.coach, seen: new Set(), hint: null, timer: null, extra: [] };
   curCode = PRACTICE; G = null; seenV = -1; lastTopV = -1; armedCall = false; chatMsgs = []; unread = 0; recorded = null;
   show('game'); setHash(''); $('#gCode').textContent = 'Practice';
-  E.dealRound(s, ['you', ...bots.map((b) => b.id)], practicePowers()); s.turnAt += DEAL_MS_C; s.v++;
-  practiceStat(); track('practice_started', { bots: bots.length, first_time: !load('lc-coach-done') });
-  practiceEmit();
+  // the table shows at once; the deal is built after that paint, so the tap answers fast on a slow phone
+  const p = practice;
+  requestAnimationFrame(() => setTimeout(() => {
+    if (practice !== p) return;
+    E.dealRound(s, ['you', ...bots.map((b) => b.id)], practicePowers()); s.turnAt += dealWait(s); s.v++;
+    practiceStat(); track('practice_started', { bots: bots.length, first_time: !load('lc-coach-done') });
+    practiceEmit();
+  }, 0));
 }
 function practicePowers() {
   const f = myRefs, lvl = f && f.email && f.level ? f.level.id : null;
@@ -4221,7 +4230,7 @@ function practiceAct(ev, d) {
   else if (ev === 'pass') ok = E.applyPass(s, 'you');
   else if (ev === 'lateCall') ok = E.applyLateCall(s, 'you', s.unsafeV);
   else if (ev === 'catch') ok = !!s.unsafe && s.unsafe !== 'you' && E.applyCatch(s, 'you', s.unsafe, s.unsafeV);
-  else if (ev === 'start') { if (s.status !== 'playing') { E.dealRound(s, ['you', ...practice.bots.map((b) => b.id)], practicePowers()); s.turnAt += DEAL_MS_C; ok = true; practiceStat(); } }
+  else if (ev === 'start') { if (s.status !== 'playing') { E.dealRound(s, ['you', ...practice.bots.map((b) => b.id)], practicePowers()); s.turnAt += dealWait(s); ok = true; practiceStat(); } }
   else if (ev === 'power') ok = E.applyPower(s, 'you', d.kind, d.i);
   else if (ev === 'away' || ev === 'leave') { endPractice(); return { ok: true }; }
   else return { ok: false };
@@ -4602,4 +4611,10 @@ socket.on('friendTable', (x) => {
   if (view === 'home') rerenderFriends();
 });
 if (/[?&]src=fping\b/.test(location.search)) { const once = () => { send('pingOpened', { from: 'push' }); if (socket.off) socket.off('connect', once); }; if (socket.connected) once(); else socket.on('connect', once); }
+// paint Home from what this phone already knows, before the server answers (waking it can take a second or more)
+if (!hashCode() && !pathSlug() && !location.hash && view === 'home' && !ready) {
+  try { const c = JSON.parse(load('lc-last-c') || 'null'); if (c && me && c.key === me.key && Date.now() - c.at < 10 * 60000) last = c.last; } catch (e) {}
+  try { const m = JSON.parse(load('lc-stats-c') || 'null'); if (m && me && m.key === me.key) myStats = { wins: m.wins, played: m.played, rank: m.rank, at: 0 }; } catch (e) {}
+  try { showHome(); } catch (e) { setTimeout(() => { throw e; }); }
+}
 })();

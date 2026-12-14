@@ -210,6 +210,9 @@ const tables = new Map();
 // Every phone shows the shuffle and deal (about 2 s) before the round starts: the turn clock, the idle timer
 // and the computer players all start after it.
 const DEAL_MS = Number(process.env.DEAL_MS || 2050);
+// round 2 on, the client skips the shuffle and deals faster, so the first turn starts sooner
+const DEAL_MS_NEXT = Number(process.env.DEAL_MS_NEXT || Math.min(DEAL_MS, 800));
+const dealWait = (s) => (s.round > 1 ? DEAL_MS_NEXT : DEAL_MS);
 /** account key -> code of that player's own table (what saylastcard.com/t/<them> opens) */
 const homes = new Map();
 function setHome(t, key, name) { t.home = key; t.homeName = name; homes.set(key, t.code); }
@@ -512,7 +515,7 @@ function autoDeal(t) {
   if (t.botMode || fillOn(t)) settleBots(t);
   const seated = seatedOrder(t); if (seated.length < 2) return;
   t.ready = null;
-  if (act(t, (s) => { if (s.status === 'playing') return false; E.dealRound(s, seated, powersFor(t, seated)); s.turnAt += DEAL_MS; })) Accounts.bumpStat('deals').catch(() => {});
+  if (act(t, (s) => { if (s.status === 'playing') return false; E.dealRound(s, seated, powersFor(t, seated)); s.turnAt += dealWait(s); })) Accounts.bumpStat('deals').catch(() => {});
 }
 
 function plainLog(t) {
@@ -700,7 +703,7 @@ function startQuick(t) {
   const seated = seatedOrder(t); if (seated.length < 2) return;
   const waited = t.quick ? Date.now() - t.quick.at : 0;
   t.quick = null;
-  if (act(t, (s) => { if (s.status === 'playing') return false; E.dealRound(s, seated, powersFor(t, seated)); s.turnAt += DEAL_MS; })) {
+  if (act(t, (s) => { if (s.status === 'playing') return false; E.dealRound(s, seated, powersFor(t, seated)); s.turnAt += dealWait(s); })) {
     Accounts.bumpStat('deals').catch(() => {});
     const people = humans(t);
     const held = t.heldSeat || null; t.heldSeat = null;
@@ -1808,7 +1811,7 @@ io.on('connection', (socket) => {
     if (fillOn(c.t) || hasBots(c.t)) settleBots(c.t);
     const seated = seatedOrder(c.t);
     if (seated.length < 2) return ack({ ok: false, error: 'You need at least 2 players.' });
-    const ok = act(c.t, (s) => { if (s.status === 'playing') return false; E.dealRound(s, seated, powersFor(c.t, seated)); s.turnAt += DEAL_MS; });
+    const ok = act(c.t, (s) => { if (s.status === 'playing') return false; E.dealRound(s, seated, powersFor(c.t, seated)); s.turnAt += dealWait(s); });
     if (ok) Accounts.bumpStat('deals').catch(() => {});
     ack({ ok });
     if (ok && c.s.round === 1) alertAdmins('start', c.t).catch(() => {});
